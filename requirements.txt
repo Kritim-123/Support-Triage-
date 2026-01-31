@@ -1,1 +1,5 @@
 fastapi
+elasticsearch
+uvicorn
+gunicorn
+python-dotenv-vault
