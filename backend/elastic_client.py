@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
-print(ENV_PATH)
+assert ENV_PATH.exists(), f"Missing .env file at {ENV_PATH}"
 load_dotenv(dotenv_path=ENV_PATH)
 
 client = Elasticsearch(
