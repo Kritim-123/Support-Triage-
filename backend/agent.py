@@ -166,9 +166,25 @@ def triage_ticket(ticket_id: str, force:bool = False):
     review_required = confidence < 0.45
     status = "needs_review" if review_required else "triaged"
 
-    bug_id = None
-    if not review_required and not dup and not bug_exists_for_ticket(client, ticket_id):
-        bug_id = maybe_create_bug(client, ticket_id, triage, text)
+    bug_id = ticket.get("bug_id")  # if we already set it before, reuse it
+
+    if review_required:
+        bug_id = bug_id  # do nothing
+
+    elif dup:
+        # duplicates should NOT create new bugs
+        original_ticket_id = dup["ticket_id"]
+
+        # Prefer bug_id stored on original ticket, fallback to searching bugs
+        bug_id = get_ticket_bug_id(client, original_ticket_id) or get_bug_id_for_ticket(client, original_ticket_id)
+
+    else:
+        #original ticket can create a bug, but only once
+        if not bug_id and not bug_exists_for_ticket(client, ticket_id):
+            bug_id = maybe_create_bug(client, ticket_id, triage, text)
+        elif not bug_id:
+            bug_id = get_bug_id_for_ticket(client, ticket_id)
+
 
     reply = draft_reply(ticket, kb_hits, res_hits, triage)
 
@@ -189,6 +205,7 @@ def triage_ticket(ticket_id: str, force:bool = False):
         "suggested_reply": reply,
         "missing_fields": missing,
         "duplicate_of": dup["ticket_id"] if dup else None,
+        "bug_id": bug_id,
     }
     update_ticket(client, ticket_id, update_payload)
 
@@ -380,6 +397,28 @@ def compute_confidence(
 def bug_exists_for_ticket(client, ticket_id: str) -> bool:
     r = client.search(index="bugs", size=1, query={"term": {"ticket_id": ticket_id}})
     return r["hits"]["total"]["value"] > 0
+
+def get_bug_id_for_ticket(client, ticket_id: str) -> str | None:
+    """
+    Return the newest bug document ID associated with a ticket_id, or None.
+    """
+    r = client.search(
+        index="bugs",
+        size=1,
+        sort="created_at:desc",
+        query={"term": {"ticket_id": ticket_id}},
+    )
+    hits = r["hits"]["hits"]
+    return hits[0]["_id"] if hits else None
+
+
+def get_ticket_bug_id(client, ticket_id: str) -> str | None:
+    """
+    Return bug_id stored on the ticket itself (preferred), or None.
+    """
+    t = client.get(index="tickets", id=ticket_id)["_source"]
+    return t.get("bug_id")
+
 
 
 if __name__ == "__main__":
