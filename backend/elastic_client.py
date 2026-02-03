@@ -57,7 +57,11 @@ INDEX_DEFS = {
                 "suggested_reply": {"type": "text"},
 
                 # searchable text
-                "text": {"type": "semantic_text"}
+                "text": {"type": "semantic_text"},
+
+                # confidence metrix
+                "confidence": {"type": "float"},
+                "review_required": {"type": "boolean"},
             }
         }
     },
