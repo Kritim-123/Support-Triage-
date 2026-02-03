@@ -2,21 +2,29 @@ from datetime import datetime, timezone
 import uuid
 from elastic_client import get_client, semantic_search
 import argparse
+from elasticsearch import NotFoundError
 
 
 def get_ticket(client, ticket_id: str) -> dict:
     """
-    Retrieve a ticket from Elasticsearch by ID.
+    Retrieve a ticket from Elasticsearch.
 
     Args:
         client: An Elasticsearch client
         ticket_id: The ID of the ticket to retrieve
 
     Returns:
-        A dictionary representing the ticket, with keys as defined in the Elasticsearch mapping
+        A dictionary containing the ticket's fields
+
+    Raises:
+        ValueError: If the ticket is not found in the index 'tickets'
     """
-    resp = client.get(index="tickets", id=ticket_id)
-    return resp["_source"]
+    try:
+        resp = client.get(index="tickets", id=ticket_id)
+        return resp["_source"]
+    except NotFoundError:
+        raise ValueError(f"Ticket {ticket_id} not found in index 'tickets'")
+
 
 
 def log_action(client, ticket_id: str, action_type: str, reason: str, payload: dict):
@@ -58,7 +66,7 @@ def update_ticket(client, ticket_id: str, updates: dict):
     client.update(
         index="tickets",
         id=ticket_id,
-        doc=updates,
+        body={"doc": updates},
         refresh="wait_for"
     )
 
@@ -146,8 +154,8 @@ def triage_ticket(ticket_id: str, force:bool = False):
 
     ticket = get_ticket(client, ticket_id)
 
-    if ticket.get("status") == "triaged" and not force:
-        print(f"{ticket_id} already triaged — skipping. Use --force to re-run.")
+    if ticket.get("status") in ("triaged", "needs_review") and not force:
+        print(f"{ticket_id} already processed (triaged/needs_review) — skipping. Use --force to re-run.")
         return
 
     text = ticket.get("text", "")
@@ -162,7 +170,29 @@ def triage_ticket(ticket_id: str, force:bool = False):
     dup = find_duplicate_ticket(client, ticket_id, text)
     missing = compute_missing_fields(text, triage["category"])
 
-    bug_id = maybe_create_bug(client, ticket_id, triage, text)
+    confidence = compute_confidence(triage, kb_hits, res_hits, dup=dup, missing=missing)
+    review_required = confidence < 0.45
+    status = "needs_review" if review_required else "triaged"
+
+    bug_id = ticket.get("bug_id")  # if we already set it before, reuse it
+
+    if review_required:
+        bug_id = bug_id  # do nothing
+
+    elif dup:
+        # duplicates should NOT create new bugs
+        original_ticket_id = dup["ticket_id"]
+
+        # Prefer bug_id stored on original ticket, fallback to searching bugs
+        bug_id = get_ticket_bug_id(client, original_ticket_id) or get_bug_id_for_ticket(client, original_ticket_id)
+
+    else:
+        #original ticket can create a bug, but only once
+        if not bug_id and not bug_exists_for_ticket(client, ticket_id):
+            bug_id = maybe_create_bug(client, ticket_id, triage, text)
+        elif not bug_id:
+            bug_id = get_bug_id_for_ticket(client, ticket_id)
+
 
     reply = draft_reply(ticket, kb_hits, res_hits, triage)
 
@@ -171,12 +201,19 @@ def triage_ticket(ticket_id: str, force:bool = False):
         ask = "To help us resolve faster, please share: " + ", ".join(missing) + ".\n\n"
         reply = ask + reply
 
+    # Add human-review warning if confidence is low
+    if review_required:
+        reply = "This ticket needs human review before we take automated action.\n\n" + reply
+
     update_payload = {
         **triage,
-        "status": "triaged",
+        "status": status,
+        "confidence": confidence,
+        "review_required": review_required,
         "suggested_reply": reply,
         "missing_fields": missing,
         "duplicate_of": dup["ticket_id"] if dup else None,
+        "bug_id": bug_id,
     }
     update_ticket(client, ticket_id, update_payload)
 
@@ -198,7 +235,7 @@ def triage_ticket(ticket_id: str, force:bool = False):
     )
     print(f"Triaged {ticket_id} and wrote results back to Elasticsearch.")
 
-def find_duplicate_ticket(client, ticket_id: str, text: str, threshold: float = 15.0):
+def find_duplicate_ticket(client, ticket_id: str, text: str, threshold: float = 15.0): ## Need to fine tune threshold
     """
     Find a duplicate ticket for the given ticket_id and text.
 
@@ -295,6 +332,110 @@ def maybe_create_bug(client, ticket_id: str, triage: dict, ticket_text: str):
     }
     client.index(index="bugs", id=bug_id, document=doc, refresh="wait_for")
     return bug_id
+
+
+def compute_confidence(
+    triage: dict,
+    kb_hits: list,
+    res_hits: list,
+    dup: dict | None = None,
+    missing: list[str] | None = None,
+) -> float:
+    """
+    Compute a confidence score for the given triage decision and supporting evidence.
+
+    The score is computed from the following factors:
+    1. Rule-based signals (category and priority)
+    2. Retrieval strength (top hit scores)
+    3. Duplicate signal (very strong)
+    4. Missing fields penalty
+
+    The final score is clamped between 0.0 and 1.0.
+    """
+    score = 0.0
+    missing = missing or []
+
+    # -------------------------
+    # 1) Rule-based signals
+    # -------------------------
+    if triage.get("category") in ("outage", "auth_issue", "bug"):
+        score += 0.35
+    elif triage.get("category") == "unknown":
+        score -= 0.25
+
+    if triage.get("priority") == "P0":
+        score += 0.15
+    elif triage.get("priority") == "P1":
+        score += 0.10
+
+    # -------------------------
+    # 2) Retrieval strength (top hit scores)
+    # -------------------------
+    if kb_hits:
+        score += min(0.25, kb_hits[0]["_score"] / 100.0) ## Need to fine tune it based on results
+    if res_hits:
+        score += min(0.25, res_hits[0]["_score"] / 100.0) ## Need to fine tune it based on results
+
+    # -------------------------
+    # 3) Duplicate signal (very strong)
+    # -------------------------
+    if dup:
+        # If you found a duplicate, you likely know what's happening
+        score += 0.15
+
+        # Bonus: if the duplicate score is very high
+        dup_score = dup.get("score", 0.0)
+        if dup_score >= 20:
+            score += 0.05
+
+    # -------------------------
+    # 4) Missing fields penalty
+    # -------------------------
+    m = len(missing)
+    if m >= 1:
+        score -= 0.05
+    if m >= 2:
+        score -= 0.10
+    if m >= 4:
+        score -= 0.15
+
+    # clamp 0..1
+    return max(0.0, min(1.0, score))
+
+def bug_exists_for_ticket(client, ticket_id: str) -> bool:
+    r = client.search(index="bugs", size=1, query={"term": {"ticket_id": ticket_id}})
+    return r["hits"]["total"]["value"] > 0
+
+def get_bug_id_for_ticket(client, ticket_id: str) -> str | None:
+    """
+    Return the newest bug document ID associated with a ticket_id, or None.
+    """
+    r = client.search(
+        index="bugs",
+        size=1,
+        sort="created_at:desc",
+        query={"term": {"ticket_id": ticket_id}},
+    )
+    hits = r["hits"]["hits"]
+    return hits[0]["_id"] if hits else None
+
+
+def get_ticket_bug_id(client, ticket_id: str) -> str | None:
+    """
+    Return the bug ID associated with a ticket, or None if the ticket is not found.
+
+    Args:
+        client: An Elasticsearch client
+        ticket_id: The ID of the ticket to retrieve the bug ID for
+
+    Returns:
+        The bug ID associated with the ticket, or None
+    """
+    try:
+        t = client.get(index="tickets", id=ticket_id)
+    except NotFoundError:
+        raise ValueError(f"Ticket {ticket_id} not found in index 'tickets'")
+    return t.get("bug_id")
 
 
 
