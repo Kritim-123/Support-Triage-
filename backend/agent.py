@@ -180,6 +180,105 @@ def triage_ticket(ticket_id: str):
 
     print(f"Triaged {ticket_id} and wrote results back to Elasticsearch.")
 
+def find_duplicate_ticket(client, ticket_id: str, text: str, threshold: float = 15.0):
+    """
+    Find a duplicate ticket for the given ticket_id and text.
+
+    The function performs a semantic search on the tickets index for the given text
+    and returns the top hit if its score is above the given threshold.
+
+    Args:
+        client: An Elasticsearch client
+        ticket_id: The ID of the ticket to find a duplicate for
+        text: The text to search for
+        threshold: The minimum score required for a hit to be considered a duplicate
+
+    Returns:
+        A dictionary containing the ID of the duplicate ticket and its score if a duplicate is found, otherwise None
+    """
+    hits = semantic_search(client, "tickets", "text", text, k=5)
+
+    # Remove self
+    hits = [h for h in hits if h["_id"] != ticket_id]
+    if not hits:
+        return None
+
+    top = hits[0]
+    if top["_score"] >= threshold:
+        return {"ticket_id": top["_id"], "score": top["_score"]}
+    return None
+
+
+def compute_missing_fields(ticket_text: str, category: str) -> list[str]:
+    """
+    Compute the missing fields for a given ticket text and category.
+
+    The function uses very simple heuristics to determine which fields are missing
+    from the ticket text. It currently checks for the following fields:
+
+    - For outages: region, request_id / correlation_id, start_time, affected_endpoint
+    - For auth issues and bugs: app_version/build, repro_steps
+
+    Args:
+        ticket_text: The text of the ticket to compute missing fields for
+        category: The category of the ticket (outage, auth_issue, bug)
+
+    Returns:
+        A list of strings representing the missing fields
+    """
+    t = ticket_text.lower()
+    missing = []
+
+    if category == "outage":
+        # Very simple heuristics (we can improve later)
+        if "region" not in t and "us-" not in t and "eu-" not in t:
+            missing.append("region")
+        if "request_id" not in t and "req-" not in t and "correlation" not in t:
+            missing.append("request_id / correlation_id")
+        if "since" not in t and "started" not in t and "at " not in t:
+            missing.append("start_time")
+        if "endpoint" not in t and "checkout" not in t and "payment" not in t:
+            missing.append("affected_endpoint")
+
+    if category in ("auth_issue", "bug"):
+        if "version" not in t and "build" not in t:
+            missing.append("app_version/build")
+        if "steps" not in t and "reproduce" not in t:
+            missing.append("repro_steps")
+
+    return missing
+
+
+def maybe_create_bug(client, ticket_id: str, triage: dict, ticket_text: str):
+    # Only create for serious stuff
+    """
+    Maybe create a bug based on the triage decision and ticket text.
+
+    If the ticket's priority is not critical or high, or if the category is not outage, bug, or auth_issue, return None.
+
+    Otherwise create a new bug with the given information and write it to Elasticsearch.
+
+    Returns:
+        The ID of the created bug if successful, otherwise None
+    """
+    if triage["priority"] not in ("P0", "P1"):
+        return None
+    if triage["category"] not in ("outage", "bug", "auth_issue"):
+        return None
+
+    bug_id = f"BUG-{uuid.uuid4().hex[:8]}"
+    doc = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "ticket_id": ticket_id,
+        "severity": "critical" if triage["priority"] == "P0" else "high",
+        "summary": ticket_text.split("\n")[0].replace("Subject:", "").strip(),
+        "details": ticket_text,
+        "status": "open",
+    }
+    client.index(index="bugs", id=bug_id, document=doc, refresh="wait_for")
+    return bug_id
+
+
 
 if __name__ == "__main__":
     triage_ticket("T-1001")
