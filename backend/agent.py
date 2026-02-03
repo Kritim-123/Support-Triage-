@@ -125,7 +125,7 @@ def draft_reply(ticket: dict, kb_hits: list, resolution_hits: list, triage: dict
     )
 
 
-def triage_ticket(ticket_id: str):
+def triage_ticket(ticket_id: str, force:bool = False):
     """
     Perform triage on a ticket and write the results back to Elasticsearch.
 
@@ -145,6 +145,11 @@ def triage_ticket(ticket_id: str):
     client = get_client()
 
     ticket = get_ticket(client, ticket_id)
+
+    if ticket.get("status") == "triaged" and not force:
+        print(f"{ticket_id} already triaged — skipping. Use --force to re-run.")
+        return
+
     text = ticket.get("text", "")
 
     # Retrieve context
@@ -294,7 +299,10 @@ def maybe_create_bug(client, ticket_id: str, triage: dict, ticket_text: str):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--ticket", required=True, help="Ticket ID (e.g., T-1001)")
+    parser = argparse.ArgumentParser(description="Support Triage + Auto Resolution Agent")
+    parser.add_argument("--ticket", required=True, help="Ticket ID like T-1001")
+    parser.add_argument("--force", action="store_true", help="Re-run triage even if already triaged")
     args = parser.parse_args()
-    triage_ticket(args.ticket)
+
+    triage_ticket(args.ticket, force=args.force)
+

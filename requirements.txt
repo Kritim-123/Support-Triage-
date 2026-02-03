@@ -4,4 +4,3 @@ uvicorn
 gunicorn
 python-dotenv
 pathlib
-argparse
