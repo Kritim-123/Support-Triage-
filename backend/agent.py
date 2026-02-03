@@ -2,21 +2,29 @@ from datetime import datetime, timezone
 import uuid
 from elastic_client import get_client, semantic_search
 import argparse
+from elasticsearch import NotFoundError
 
 
 def get_ticket(client, ticket_id: str) -> dict:
     """
-    Retrieve a ticket from Elasticsearch by ID.
+    Retrieve a ticket from Elasticsearch.
 
     Args:
         client: An Elasticsearch client
         ticket_id: The ID of the ticket to retrieve
 
     Returns:
-        A dictionary representing the ticket, with keys as defined in the Elasticsearch mapping
+        A dictionary containing the ticket's fields
+
+    Raises:
+        ValueError: If the ticket is not found in the index 'tickets'
     """
-    resp = client.get(index="tickets", id=ticket_id)
-    return resp["_source"]
+    try:
+        resp = client.get(index="tickets", id=ticket_id)
+        return resp["_source"]
+    except NotFoundError:
+        raise ValueError(f"Ticket {ticket_id} not found in index 'tickets'")
+
 
 
 def log_action(client, ticket_id: str, action_type: str, reason: str, payload: dict):
@@ -58,7 +66,7 @@ def update_ticket(client, ticket_id: str, updates: dict):
     client.update(
         index="tickets",
         id=ticket_id,
-        doc=updates,
+        body={"doc": updates},
         refresh="wait_for"
     )
 
@@ -227,7 +235,7 @@ def triage_ticket(ticket_id: str, force:bool = False):
     )
     print(f"Triaged {ticket_id} and wrote results back to Elasticsearch.")
 
-def find_duplicate_ticket(client, ticket_id: str, text: str, threshold: float = 15.0):
+def find_duplicate_ticket(client, ticket_id: str, text: str, threshold: float = 15.0): ## Need to fine tune threshold
     """
     Find a duplicate ticket for the given ticket_id and text.
 
@@ -364,9 +372,9 @@ def compute_confidence(
     # 2) Retrieval strength (top hit scores)
     # -------------------------
     if kb_hits:
-        score += min(0.25, kb_hits[0]["_score"] / 80.0)
+        score += min(0.25, kb_hits[0]["_score"] / 100.0) ## Need to fine tune it based on results
     if res_hits:
-        score += min(0.25, res_hits[0]["_score"] / 80.0)
+        score += min(0.25, res_hits[0]["_score"] / 100.0) ## Need to fine tune it based on results
 
     # -------------------------
     # 3) Duplicate signal (very strong)
@@ -414,9 +422,19 @@ def get_bug_id_for_ticket(client, ticket_id: str) -> str | None:
 
 def get_ticket_bug_id(client, ticket_id: str) -> str | None:
     """
-    Return bug_id stored on the ticket itself (preferred), or None.
+    Return the bug ID associated with a ticket, or None if the ticket is not found.
+
+    Args:
+        client: An Elasticsearch client
+        ticket_id: The ID of the ticket to retrieve the bug ID for
+
+    Returns:
+        The bug ID associated with the ticket, or None
     """
-    t = client.get(index="tickets", id=ticket_id)["_source"]
+    try:
+        t = client.get(index="tickets", id=ticket_id)
+    except NotFoundError:
+        raise ValueError(f"Ticket {ticket_id} not found in index 'tickets'")
     return t.get("bug_id")
 
 
