@@ -126,7 +126,11 @@ def draft_reply(ticket: dict, kb_hits: list, resolution_hits: list, triage: dict
 
 def triage_ticket(ticket_id: str):
     """
-    Perform automated triage of a ticket and write results back to Elasticsearch.
+    Perform triage on a ticket and write the results back to Elasticsearch.
+
+    The function retrieves the ticket from Elasticsearch, performs a semantic search on the knowledge base and past resolutions,
+    makes a triage decision based on rules, finds a duplicate ticket if applicable, computes missing fields, creates a bug if necessary,
+    drafts a reply to the user, and updates the ticket with the triage results and suggested reply.
 
     Args:
         ticket_id: The ID of the ticket to triage
@@ -135,8 +139,7 @@ def triage_ticket(ticket_id: str):
         None
 
     Side effects:
-        Updates the ticket in Elasticsearch with the triage decision and suggested reply.
-        Writes an audit log entry to Elasticsearch with the action taken and relevant metadata.
+        Writes the triage results and suggested reply back to Elasticsearch, creates a bug if necessary, and logs an action
     """
     client = get_client()
 
@@ -150,34 +153,43 @@ def triage_ticket(ticket_id: str):
     # Decide (rules-first)
     triage = rule_based_triage(text)
 
-    # Compose reply
+    dup = find_duplicate_ticket(client, ticket_id, text)
+    missing = compute_missing_fields(text, triage["category"])
+
+    bug_id = maybe_create_bug(client, ticket_id, triage, text)
+
     reply = draft_reply(ticket, kb_hits, res_hits, triage)
 
-    # Write back to ticket
+    # If missing fields, prepend a short ask
+    if missing:
+        ask = "To help us resolve faster, please share: " + ", ".join(missing) + ".\n\n"
+        reply = ask + reply
+
     update_payload = {
         **triage,
         "status": "triaged",
         "suggested_reply": reply,
-        "missing_fields": [],   # later: compute required info
-        "duplicate_of": None,   # later: detect duplicates
+        "missing_fields": missing,
+        "duplicate_of": dup["ticket_id"] if dup else None,
     }
     update_ticket(client, ticket_id, update_payload)
 
-    # Audit log
     log_action(
         client,
         ticket_id=ticket_id,
         action_type="triage_completed",
-        reason="Rule-based triage + semantic retrieval from KB/resolutions",
+        reason="Rule-based triage + semantic retrieval + dup check + bug creation",
         payload={
             "kb_top_ids": [h["_id"] for h in kb_hits],
             "resolution_top_ids": [h["_id"] for h in res_hits],
+            "duplicate": dup,
+            "missing_fields": missing,
+            "bug_id": bug_id,
             "assigned_team": triage["assigned_team"],
             "priority": triage["priority"],
             "category": triage["category"],
         },
     )
-
     print(f"Triaged {ticket_id} and wrote results back to Elasticsearch.")
 
 def find_duplicate_ticket(client, ticket_id: str, text: str, threshold: float = 15.0):
@@ -281,4 +293,4 @@ def maybe_create_bug(client, ticket_id: str, triage: dict, ticket_text: str):
 
 
 if __name__ == "__main__":
-    triage_ticket("T-1001")
+    triage_ticket("T-1003")
