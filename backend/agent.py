@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import uuid
 from elastic_client import get_client, semantic_search
+import argparse
 
 
 def get_ticket(client, ticket_id: str) -> dict:
@@ -293,4 +294,7 @@ def maybe_create_bug(client, ticket_id: str, triage: dict, ticket_text: str):
 
 
 if __name__ == "__main__":
-    triage_ticket("T-1003")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ticket", required=True, help="Ticket ID (e.g., T-1001)")
+    args = parser.parse_args()
+    triage_ticket(args.ticket)
