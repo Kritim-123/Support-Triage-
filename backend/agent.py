@@ -133,38 +133,50 @@ def draft_reply(ticket: dict, kb_hits: list, resolution_hits: list, triage: dict
     )
 
 
-def triage_ticket(ticket_id: str, force:bool = False):
+def triage_ticket(ticket_id: str, force: bool = False) -> dict:
     """
-    Perform triage on a ticket and write the results back to Elasticsearch.
+    Perform automated triage of a ticket based on its text.
 
-    The function retrieves the ticket from Elasticsearch, performs a semantic search on the knowledge base and past resolutions,
-    makes a triage decision based on rules, finds a duplicate ticket if applicable, computes missing fields, creates a bug if necessary,
-    drafts a reply to the user, and updates the ticket with the triage results and suggested reply.
+    The current rules are as follows:
+        1. If the ticket is already processed (triaged/needs_review) and force is False, skip it.
+        2. Perform rule-based triage.
+        3. Perform semantic search against the knowledge base and past resolutions.
+        4. Compute a confidence score based on the triage decision, knowledge base and past resolutions.
+        5. If the confidence score is below 0.45, mark the ticket for human review.
+        6. If the ticket is a duplicate, mark it as such and link it to the original ticket.
+        7. If the ticket is missing required information, ask the user to provide it.
+        8. If the ticket requires human review, log the action and return the ticket with a suggested reply.
+        9. Otherwise, log the action and update the ticket with the triage decision.
 
     Args:
         ticket_id: The ID of the ticket to triage
+        force: A boolean indicating whether to force the triage of an already processed ticket
 
     Returns:
-        None
-
-    Side effects:
-        Writes the triage results and suggested reply back to Elasticsearch, creates a bug if necessary, and logs an action
+        A dictionary containing the result of the triage, with keys as follows:
+            "ok": A boolean indicating whether the triage was successful
+            "skipped": A boolean indicating whether the triage was skipped (e.g. due to the ticket already being processed)
+            "ticket_id": The ID of the ticket being triaged
+            "update": A dictionary containing the updated fields of the ticket, including the triage decision and any additional metadata
     """
     client = get_client()
 
     ticket = get_ticket(client, ticket_id)
 
     if ticket.get("status") in ("triaged", "needs_review") and not force:
-        print(f"{ticket_id} already processed (triaged/needs_review) — skipping. Use --force to re-run.")
-        return
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": f"{ticket_id} already processed (triaged/needs_review). Use force to re-run.",
+            "ticket_id": ticket_id,
+            "status": ticket.get("status"),
+        }
 
     text = ticket.get("text", "")
 
-    # Retrieve context
     kb_hits = semantic_search(client, "kb_docs", "content", text, k=3)
     res_hits = semantic_search(client, "resolutions", "text", text, k=3)
 
-    # Decide (rules-first)
     triage = rule_based_triage(text)
 
     dup = find_duplicate_ticket(client, ticket_id, text)
@@ -174,34 +186,25 @@ def triage_ticket(ticket_id: str, force:bool = False):
     review_required = confidence < 0.45
     status = "needs_review" if review_required else "triaged"
 
-    bug_id = ticket.get("bug_id")  # if we already set it before, reuse it
+    bug_id = ticket.get("bug_id")
 
     if review_required:
-        bug_id = bug_id  # do nothing
-
+        pass
     elif dup:
-        # duplicates should NOT create new bugs
         original_ticket_id = dup["ticket_id"]
-
-        # Prefer bug_id stored on original ticket, fallback to searching bugs
         bug_id = get_ticket_bug_id(client, original_ticket_id) or get_bug_id_for_ticket(client, original_ticket_id)
-
     else:
-        #original ticket can create a bug, but only once
         if not bug_id and not bug_exists_for_ticket(client, ticket_id):
             bug_id = maybe_create_bug(client, ticket_id, triage, text)
         elif not bug_id:
             bug_id = get_bug_id_for_ticket(client, ticket_id)
 
-
     reply = draft_reply(ticket, kb_hits, res_hits, triage)
 
-    # If missing fields, prepend a short ask
     if missing:
         ask = "To help us resolve faster, please share: " + ", ".join(missing) + ".\n\n"
         reply = ask + reply
 
-    # Add human-review warning if confidence is low
     if review_required:
         reply = "This ticket needs human review before we take automated action.\n\n" + reply
 
@@ -215,6 +218,7 @@ def triage_ticket(ticket_id: str, force:bool = False):
         "duplicate_of": dup["ticket_id"] if dup else None,
         "bug_id": bug_id,
     }
+
     update_ticket(client, ticket_id, update_payload)
 
     log_action(
@@ -233,7 +237,9 @@ def triage_ticket(ticket_id: str, force:bool = False):
             "category": triage["category"],
         },
     )
-    print(f"Triaged {ticket_id} and wrote results back to Elasticsearch.")
+
+    return {"ok": True, "skipped": False, "ticket_id": ticket_id, "update": update_payload}
+
 
 def find_duplicate_ticket(client, ticket_id: str, text: str, threshold: float = 15.0): ## Need to fine tune threshold
     """

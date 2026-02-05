@@ -1,6 +1,8 @@
 fastapi
 elasticsearch
-uvicorn
+uvicorn[standard]
 gunicorn
 python-dotenv
-pathlib
+python-multipart
+pydantic-settings
+tenacity
