@@ -24,3 +24,11 @@ dist-ssr
 *.sw?
 
 .env
+
+# Vite cache
+frontend/.vite/
+.vite/
+
+# Node + build output
+node_modules/
+dist/
