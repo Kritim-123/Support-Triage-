@@ -48,7 +48,7 @@ export default function BulkImportPage() {
     setParsedCount(null);
     setError("");
     setResult(null);
-    setTab(key)
+    setTab(key);
   }
 
   return (
@@ -91,13 +91,19 @@ function shell() {
     margin: "32px auto",
     padding: "0 16px",
     fontFamily: "system-ui",
+    boxSizing: "border-box",
   };
 }
+
 function card() {
   return {
+    width: "100%",
+    boxSizing: "border-box",
     border: "1px solid #eee",
     borderRadius: 16,
     background: "white",
+    padding: 16,
+    overflow: "hidden",
   };
 }
 function tabs() {

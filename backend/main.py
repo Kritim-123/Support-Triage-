@@ -1,9 +1,11 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from typing import List, Union
+from typing import List, Optional
+import uuid
+from datetime import datetime, timezone
 from pydantic import BaseModel
 from elastic_client import get_client 
-from schemas import TicketIn, KBDocIn, ResolutionIn
+from schemas import TicketIn, KBDocIn, ResolutionIn, TicketCreate
 from ingest import bulk_upsert
 from agent import triage_ticket
 
@@ -17,6 +19,31 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.post("/api/tickets")
+def create_ticket(req: TicketCreate):
+    client = get_client()
+
+    ticket_id = req.ticket_id or f"T-{uuid.uuid4().hex[:8].upper()}"
+
+    # agent expects ticket["text"]
+    text = f"{req.subject}\n\n{req.description}".strip()
+
+    doc = {
+        "ticket_id": ticket_id,
+        "subject": req.subject,
+        "description": req.description,
+        "customer": req.customer,
+        "tags": req.tags or [],
+        "text": text,
+        "status": "new",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    # IMPORTANT: ES _id = ticket_id so triage can fetch by id
+    client.index(index="tickets", id=ticket_id, document=doc, refresh="wait_for")
+
+    return {"ok": True, "ticket_id": ticket_id, "ticket": doc}
 
 class RunTriageReq(BaseModel):
     ticket_id: str

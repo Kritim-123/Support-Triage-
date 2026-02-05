@@ -19,7 +19,11 @@ export default function JsonImportPanel({ kind, label, endpoint, example }) {
   const stats = useMemo(() => {
     if (!result) return null;
     const errCount = Array.isArray(result.errors) ? result.errors.length : 0;
-    return { success: result.success ?? 0, received: result.received ?? 0, errCount };
+    return {
+      success: result.success ?? 0,
+      received: result.received ?? 0,
+      errCount,
+    };
   }, [result]);
 
   function setExample(key) {
@@ -83,15 +87,30 @@ export default function JsonImportPanel({ kind, label, endpoint, example }) {
     <div style={{ padding: 16 }}>
       <h2 style={{ margin: "8px 0" }}>{label} Import</h2>
       <p style={{ marginTop: 0, color: "#444" }}>
-        Paste a <b>JSON array</b> of {kind}. Validate first, then import to Elasticsearch.
+        Paste a <b>JSON array</b> of {kind}. Validate first, then import to
+        Elasticsearch.
       </p>
 
-      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+      <div
+        style={{
+          display: "flex",
+          gap: 10,
+          alignItems: "center",
+          flexWrap: "wrap",
+        }}
+      >
         <button onClick={setExample} style={btn()}>
           Load Example
         </button>
 
-        <label style={{ ...btn(), display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <label
+          style={{
+            ...btn(),
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
           <span>Upload .json</span>
           <input
             type="file"
@@ -105,7 +124,11 @@ export default function JsonImportPanel({ kind, label, endpoint, example }) {
           Validate
         </button>
 
-        <button onClick={importNow} disabled={loading} style={btnPrimary(loading)}>
+        <button
+          onClick={importNow}
+          disabled={loading}
+          style={btnPrimary(loading)}
+        >
           {loading ? "Importing..." : "Import"}
         </button>
 
@@ -117,17 +140,8 @@ export default function JsonImportPanel({ kind, label, endpoint, example }) {
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
-        rows={18}
-        spellCheck={false}
-        style={{
-          width: "100%",
-          marginTop: 12,
-          borderRadius: 12,
-          border: "1px solid #ddd",
-          padding: 12,
-          fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-          fontSize: 13,
-        }}
+        style={editor()}
+        placeholder="Paste JSON array here..."
       />
 
       {error && (
@@ -138,8 +152,8 @@ export default function JsonImportPanel({ kind, label, endpoint, example }) {
 
       {stats && (
         <div style={alertBox("#0b5")}>
-          <b>Import result:</b> received {stats.received}, success {stats.success}, errors{" "}
-          {stats.errCount}
+          <b>Import result:</b> received {stats.received}, success{" "}
+          {stats.success}, errors {stats.errCount}
         </div>
       )}
 
@@ -197,5 +211,22 @@ function preBox() {
     background: "#f7f7f7",
     border: "1px solid #eee",
     overflow: "auto",
+  };
+}
+function editor() {
+  return {
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
+    display: "block",
+    padding: 12,
+    borderRadius: 12,
+    border: "1px solid #ddd",
+    minHeight: 320,
+    resize: "vertical",
+    fontFamily:
+      "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+    fontSize: 13,
+    lineHeight: 1.45,
   };
 }
