@@ -43,13 +43,21 @@ export default function BulkImportPage() {
   const [tab, setTab] = useState("tickets");
   const cfg = useMemo(() => CONFIG[tab], [tab]);
 
+  function setExample(key) {
+    setText(example);
+    setParsedCount(null);
+    setError("");
+    setResult(null);
+    setTab(key)
+  }
+
   return (
     <div style={shell()}>
       <header style={{ marginBottom: 16 }}>
         <h1 style={{ margin: "8px 0" }}>Support Triage Agent — Bulk Import</h1>
         <p style={{ marginTop: 0, color: "#444" }}>
-          Add your own data (no fake seed). Import Tickets, KB Docs, and
-          Resolutions into Elasticsearch.
+          Add your own data. Import Tickets, KB Docs, and Resolutions into
+          Elasticsearch.
         </p>
       </header>
 
@@ -86,7 +94,11 @@ function shell() {
   };
 }
 function card() {
-  return { border: "1px solid #eee", borderRadius: 16, background: "white" };
+  return {
+    border: "1px solid #eee",
+    borderRadius: 16,
+    background: "white",
+  };
 }
 function tabs() {
   return { display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 };

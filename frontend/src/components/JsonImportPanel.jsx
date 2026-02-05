@@ -22,7 +22,7 @@ export default function JsonImportPanel({ kind, label, endpoint, example }) {
     return { success: result.success ?? 0, received: result.received ?? 0, errCount };
   }, [result]);
 
-  function setExample() {
+  function setExample(key) {
     setText(example);
     setParsedCount(null);
     setError("");
