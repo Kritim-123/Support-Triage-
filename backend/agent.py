@@ -310,14 +310,22 @@ def compute_missing_fields(ticket_text: str, category: str) -> list[str]:
     return missing
 
 
-def maybe_create_bug(client, ticket_id: str, triage: dict, ticket_text: str):
-    # Only create for serious stuff
+def maybe_create_bug(client, ticket_id: str, triage: dict, ticket_text: str,
+                     es_url: str = None, es_api_key: str = None):
     """
     Maybe create a bug based on the triage decision and ticket text.
 
     If the ticket's priority is not critical or high, or if the category is not outage, bug, or auth_issue, return None.
 
     Otherwise create a new bug with the given information and write it to Elasticsearch.
+
+    Args:
+        client: An Elasticsearch client (used if es_url/es_api_key not provided)
+        ticket_id: The ID of the ticket
+        triage: Triage decision dict with 'priority' and 'category'
+        ticket_text: The ticket text
+        es_url: Optional ES URL to create a fresh client
+        es_api_key: Optional ES API key to create a fresh client
 
     Returns:
         The ID of the created bug if successful, otherwise None
@@ -326,6 +334,9 @@ def maybe_create_bug(client, ticket_id: str, triage: dict, ticket_text: str):
         return None
     if triage["category"] not in ("outage", "bug", "auth_issue"):
         return None
+
+    if es_url and es_api_key:
+        client = get_client(es_url, es_api_key)
 
     bug_id = f"BUG-{uuid.uuid4().hex[:8]}"
     doc = {

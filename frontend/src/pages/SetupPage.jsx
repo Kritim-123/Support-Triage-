@@ -9,9 +9,15 @@ export default function SetupPage({ onLogin }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  // Agent Builder status after setup
+  const [abStatus, setAbStatus] = useState(null); // null | {ok, error?}
+  const [enabling, setEnabling] = useState(false);
+  const [pendingUser, setPendingUser] = useState(null);
+
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
+    setAbStatus(null);
     setLoading(true);
     try {
       const res = await postJson("/api/auth/setup", {
@@ -21,12 +27,48 @@ export default function SetupPage({ onLogin }) {
         es_api_key: esApiKey,
       });
       setToken(res.token);
+
+      // Check Agent Builder status before completing login
+      if (res.agent_builder) {
+        setAbStatus(res.agent_builder);
+        if (!res.agent_builder.ok) {
+          // Stay on page so user can enable it
+          setPendingUser(res.user);
+          setLoading(false);
+          return;
+        }
+      }
       onLogin(res.user);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleEnable() {
+    setEnabling(true);
+    setError("");
+    try {
+      const res = await postJson("/api/agent-builder/enable", {});
+      if (res.agent_builder?.ok) {
+        setAbStatus({ ok: true });
+        // Auto-continue login after short delay
+        setTimeout(() => {
+          if (pendingUser) onLogin(pendingUser);
+        }, 1200);
+      } else {
+        setAbStatus(res.agent_builder || { ok: false, error: "Unknown error" });
+      }
+    } catch (err) {
+      setAbStatus({ ok: false, error: err.message });
+    } finally {
+      setEnabling(false);
+    }
+  }
+
+  function handleSkip() {
+    if (pendingUser) onLogin(pendingUser);
   }
 
   return (
@@ -115,9 +157,48 @@ export default function SetupPage({ onLogin }) {
             </div>
           )}
 
-          <button type="submit" disabled={loading} style={btnStyle}>
-            {loading ? "Connecting..." : "Connect & Start"}
-          </button>
+          {/* Agent Builder status banner */}
+          {abStatus && (
+            <div style={abStatus.ok ? abBannerOk : abBannerWarn}>
+              <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4 }}>
+                {abStatus.ok ? "Agent Builder: Connected" : "Agent Builder: Not Available"}
+              </div>
+              {abStatus.ok ? (
+                <div style={{ fontSize: 12, color: "#1a7a2e" }}>
+                  Tools and agent provisioned successfully. Redirecting...
+                </div>
+              ) : (
+                <>
+                  <div style={{ fontSize: 12, marginBottom: 8 }}>
+                    {abStatus.error || "Agent Builder could not be set up automatically."}
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      type="button"
+                      onClick={handleEnable}
+                      disabled={enabling}
+                      style={abEnableBtn}
+                    >
+                      {enabling ? "Enabling..." : "Enable Agent Builder"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSkip}
+                      style={abSkipBtn}
+                    >
+                      Skip (use rule-based)
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {!abStatus && (
+            <button type="submit" disabled={loading} style={btnStyle}>
+              {loading ? "Connecting..." : "Connect & Start"}
+            </button>
+          )}
         </form>
       </div>
     </div>
@@ -198,5 +279,42 @@ const btnStyle = {
   color: "white",
   fontSize: 14,
   fontWeight: 600,
+  cursor: "pointer",
+};
+
+const abBannerOk = {
+  background: "#eafbe7",
+  border: "1px solid #b5e2b0",
+  borderRadius: 8,
+  padding: "10px 14px",
+  color: "#1a5c1f",
+};
+
+const abBannerWarn = {
+  background: "#fff8e6",
+  border: "1px solid #f0d58c",
+  borderRadius: 8,
+  padding: "10px 14px",
+  color: "#7a5d00",
+};
+
+const abEnableBtn = {
+  padding: "6px 14px",
+  borderRadius: 6,
+  border: "1px solid #111",
+  background: "#111",
+  color: "white",
+  fontSize: 12,
+  fontWeight: 600,
+  cursor: "pointer",
+};
+
+const abSkipBtn = {
+  padding: "6px 14px",
+  borderRadius: 6,
+  border: "1px solid #ccc",
+  background: "white",
+  color: "#555",
+  fontSize: 12,
   cursor: "pointer",
 };

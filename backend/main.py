@@ -7,7 +7,16 @@ from pydantic import BaseModel
 from elastic_client import get_client, ensure_indices
 from schemas import TicketIn, KBDocIn, ResolutionIn, TicketCreate
 from ingest import bulk_upsert
-from agent import triage_ticket
+from agent import (
+    triage_ticket,
+    get_ticket,
+    update_ticket,
+    log_action,
+    maybe_create_bug,
+    bug_exists_for_ticket,
+    get_bug_id_for_ticket,
+)
+from agent_builder import derive_kibana_url, setup_agent_builder, enable_agent_builder, run_triage as ab_run_triage
 from database import init_db, upsert_user, create_session, get_user_by_session, delete_session
 from auth import get_current_user, get_es_client
 
@@ -53,14 +62,28 @@ def auth_setup(req: SetupRequest):
     # Ensure indices exist on the user's cluster
     ensure_indices(client)
 
+    # Provision Agent Builder tools + agent
+    agent_builder_ok = False
+    agent_builder_error = None
+    try:
+        kibana_url = derive_kibana_url(req.es_url)
+        setup_agent_builder(kibana_url, req.es_api_key)
+        agent_builder_ok = True
+    except Exception as e:
+        agent_builder_error = str(e)
+
     # Upsert user and create session
     user = upsert_user(req.name, req.email, req.es_url, req.es_api_key)
     token = create_session(user["id"])
 
-    return {
+    result = {
         "token": token,
         "user": {"id": user["id"], "name": user["name"], "email": user["email"]},
+        "agent_builder": {"ok": agent_builder_ok},
     }
+    if agent_builder_error:
+        result["agent_builder"]["error"] = agent_builder_error
+    return result
 
 
 @app.get("/api/auth/me")
@@ -75,6 +98,28 @@ def auth_logout(request: Request):
     if auth.startswith("Bearer "):
         delete_session(auth[7:])
     return {"ok": True}
+
+
+# ------------------------------------------------------------
+# Agent Builder management
+# ------------------------------------------------------------
+@app.post("/api/agent-builder/enable")
+def ab_enable(request: Request):
+    """Enable Agent Builder in Kibana settings and provision tools + agent."""
+    user = get_current_user(request)
+    try:
+        kibana_url = derive_kibana_url(user["es_url"])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        result = enable_agent_builder(kibana_url, user["es_api_key"])
+        return {"ok": True, "agent_builder": {"ok": True, **result}}
+    except Exception as e:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not enable Agent Builder: {e}",
+        )
 
 
 # ------------------------------------------------------------
@@ -114,18 +159,106 @@ class RunTriageReq(BaseModel):
 @app.post("/api/triage/run")
 def run_triage(req: RunTriageReq, request: Request):
     user = get_current_user(request)
+    es_url = user["es_url"]
+    es_api_key = user["es_api_key"]
+    client = get_client(es_url, es_api_key)
+
+    # 1. Fetch ticket from ES
     try:
-        return triage_ticket(
-            req.ticket_id,
-            force=req.force,
-            es_url=user["es_url"],
-            es_api_key=user["es_api_key"],
+        ticket = get_ticket(client, req.ticket_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Ticket {req.ticket_id} not found")
+
+    # Skip if already triaged (unless forced)
+    if ticket.get("status") in ("triaged", "needs_review") and not req.force:
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": f"{req.ticket_id} already processed. Use force to re-run.",
+            "ticket_id": req.ticket_id,
+            "status": ticket.get("status"),
+        }
+
+    ticket_text = ticket.get("text", "")
+    ticket_metadata = {
+        "customer_tier": ticket.get("customer_tier"),
+        "channel": ticket.get("channel"),
+        "product": ticket.get("product"),
+        "tags": ticket.get("tags"),
+    }
+
+    # 2. Call Agent Builder for LLM-powered triage
+    try:
+        kibana_url = derive_kibana_url(es_url)
+        triage_result = ab_run_triage(
+            kibana_url, es_api_key, req.ticket_id, ticket_text, ticket_metadata
         )
     except Exception as e:
-        msg = str(e).lower()
-        if "not found" in msg or "404" in msg:
-            raise HTTPException(status_code=404, detail=f"Ticket {req.ticket_id} not found")
-        raise HTTPException(status_code=500, detail=str(e))
+        # Fallback to rule-based triage if Agent Builder fails
+        try:
+            return triage_ticket(
+                req.ticket_id, force=req.force,
+                es_url=es_url, es_api_key=es_api_key,
+            )
+        except Exception as fallback_err:
+            raise HTTPException(status_code=500, detail=str(fallback_err))
+
+    # 3. Extract reasoning steps before writing to ES
+    reasoning_steps = triage_result.pop("reasoning_steps", [])
+    agent_message = triage_result.pop("agent_message", "")
+
+    # 4. Determine status
+    review_required = triage_result.get("review_required", False)
+    status = "needs_review" if review_required else "triaged"
+    triage_result["status"] = status
+
+    # 5. Bug handling
+    bug_severity = triage_result.get("bug_severity")
+    bug_id = ticket.get("bug_id")
+    duplicate_of = triage_result.get("duplicate_of")
+
+    if not review_required and not duplicate_of:
+        triage_data = {
+            "category": triage_result.get("category", "unknown"),
+            "priority": triage_result.get("priority", "P2"),
+        }
+        if not bug_id and not bug_exists_for_ticket(client, req.ticket_id):
+            bug_id = maybe_create_bug(
+                client, req.ticket_id, triage_data, ticket_text,
+                es_url=es_url, es_api_key=es_api_key,
+            )
+        elif not bug_id:
+            bug_id = get_bug_id_for_ticket(client, req.ticket_id)
+
+    triage_result["bug_id"] = bug_id
+
+    # 6. Write results to ES
+    update_ticket(client, req.ticket_id, triage_result)
+
+    log_action(
+        client,
+        ticket_id=req.ticket_id,
+        action_type="triage_completed",
+        reason="Agent Builder LLM triage",
+        payload={
+            "category": triage_result.get("category"),
+            "priority": triage_result.get("priority"),
+            "assigned_team": triage_result.get("assigned_team"),
+            "confidence": triage_result.get("confidence"),
+            "duplicate_of": duplicate_of,
+            "bug_id": bug_id,
+        },
+    )
+
+    # 7. Return result with reasoning for the frontend
+    return {
+        "ok": True,
+        "skipped": False,
+        "ticket_id": req.ticket_id,
+        "update": triage_result,
+        "reasoning_steps": reasoning_steps,
+        "agent_message": agent_message,
+    }
 
 
 @app.get("/health")

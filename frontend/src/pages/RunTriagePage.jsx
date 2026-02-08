@@ -207,14 +207,153 @@ export default function RunTriagePage() {
 
       {err && <div style={{ color: "red" }}>{err}</div>}
 
-      {out && (
-        <div style={card()}>
-          <h2 style={{ margin: "0 0 10px 0" }}>Output</h2>
-          <pre style={preBox()}>{JSON.stringify(out, null, 2)}</pre>
-        </div>
-      )}
+      {out && <TriageOutput data={out} />}
     </div>
   );
+}
+
+/* ----------------------------------------------------------------
+   Triage result display with reasoning steps
+   ---------------------------------------------------------------- */
+function TriageOutput({ data }) {
+  const [showReasoning, setShowReasoning] = useState(false);
+
+  // Handle "create & run" shape: { created, triaged }
+  const triage = data.triaged || data;
+  const update = triage.update || {};
+  const steps = triage.reasoning_steps || [];
+  const agentMsg = triage.agent_message || "";
+
+  if (triage.skipped) {
+    return (
+      <div style={card()}>
+        <h2 style={{ margin: "0 0 10px 0" }}>Skipped</h2>
+        <p>{triage.reason}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {/* Triage Summary */}
+      <div style={card()}>
+        <h2 style={{ margin: "0 0 12px 0" }}>Triage Result</h2>
+        <div style={summaryGrid()}>
+          <SummaryItem label="Ticket" value={triage.ticket_id} />
+          <SummaryItem label="Category" value={update.category} />
+          <SummaryItem label="Priority" value={update.priority} color={priorityColor(update.priority)} />
+          <SummaryItem label="Assigned Team" value={update.assigned_team} />
+          <SummaryItem label="Confidence" value={update.confidence != null ? `${(update.confidence * 100).toFixed(0)}%` : "—"} />
+          <SummaryItem label="Review Required" value={update.review_required ? "Yes" : "No"} color={update.review_required ? "#e74c3c" : "#27ae60"} />
+          {update.duplicate_of && <SummaryItem label="Duplicate Of" value={update.duplicate_of} />}
+          {update.bug_id && <SummaryItem label="Bug ID" value={update.bug_id} />}
+          {update.bug_severity && <SummaryItem label="Bug Severity" value={update.bug_severity} />}
+        </div>
+
+        {update.missing_fields && update.missing_fields.length > 0 && (
+          <div style={{ marginTop: 12, color: "#e67e22" }}>
+            Missing fields: {update.missing_fields.join(", ")}
+          </div>
+        )}
+      </div>
+
+      {/* Suggested Reply */}
+      {update.suggested_reply && (
+        <div style={card()}>
+          <h3 style={{ margin: "0 0 8px 0" }}>Suggested Reply</h3>
+          <div style={{ ...preBox(), whiteSpace: "pre-wrap" }}>{update.suggested_reply}</div>
+        </div>
+      )}
+
+      {/* Agent Reasoning */}
+      {(steps.length > 0 || agentMsg) && (
+        <div style={card()}>
+          <button
+            onClick={() => setShowReasoning(!showReasoning)}
+            style={{
+              background: "none",
+              border: "none",
+              cursor: "pointer",
+              fontSize: 16,
+              fontWeight: 600,
+              padding: 0,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <span style={{ transform: showReasoning ? "rotate(90deg)" : "rotate(0)", transition: "transform 0.2s", display: "inline-block" }}>
+              &#9654;
+            </span>
+            Agent Reasoning ({steps.length} step{steps.length !== 1 ? "s" : ""})
+          </button>
+
+          {showReasoning && (
+            <div style={{ marginTop: 12 }}>
+              {steps.map((step, i) => (
+                <div key={i} style={stepBox()}>
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                    {step.type === "tool_call"
+                      ? `Tool: ${step.tool || step.name || "unknown"}`
+                      : step.type || `Step ${i + 1}`}
+                  </div>
+                  {step.input && <div style={{ color: "#555", fontSize: 13 }}>Input: {typeof step.input === "string" ? step.input : JSON.stringify(step.input)}</div>}
+                  {step.output && <div style={{ color: "#333", fontSize: 13, marginTop: 4 }}>Output: {typeof step.output === "string" ? step.output.slice(0, 500) : JSON.stringify(step.output).slice(0, 500)}</div>}
+                  {step.message && <div style={{ color: "#333", fontSize: 13, marginTop: 4 }}>{step.message}</div>}
+                </div>
+              ))}
+              {agentMsg && (
+                <div style={{ marginTop: 12 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>Full Agent Response</div>
+                  <pre style={{ ...preBox(), whiteSpace: "pre-wrap", fontSize: 13 }}>{agentMsg}</pre>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Raw JSON fallback */}
+      <details style={{ marginTop: 4 }}>
+        <summary style={{ cursor: "pointer", color: "#888", fontSize: 13 }}>Raw JSON</summary>
+        <pre style={preBox()}>{JSON.stringify(data, null, 2)}</pre>
+      </details>
+    </div>
+  );
+}
+
+function SummaryItem({ label, value, color }) {
+  return (
+    <div>
+      <div style={{ fontSize: 12, color: "#888", marginBottom: 2 }}>{label}</div>
+      <div style={{ fontSize: 15, fontWeight: 600, color: color || "#111" }}>{value || "—"}</div>
+    </div>
+  );
+}
+
+function priorityColor(p) {
+  if (p === "P0") return "#e74c3c";
+  if (p === "P1") return "#e67e22";
+  if (p === "P2") return "#f1c40f";
+  return "#95a5a6";
+}
+
+function summaryGrid() {
+  return {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+    gap: 12,
+  };
+}
+
+function stepBox() {
+  return {
+    padding: 10,
+    marginBottom: 8,
+    borderRadius: 10,
+    border: "1px solid #e8e8e8",
+    background: "#fafafa",
+  };
 }
 
 function shell() {
