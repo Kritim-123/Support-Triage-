@@ -133,7 +133,7 @@ def draft_reply(ticket: dict, kb_hits: list, resolution_hits: list, triage: dict
     )
 
 
-def triage_ticket(ticket_id: str, force: bool = False) -> dict:
+def triage_ticket(ticket_id: str, force: bool = False, es_url: str = None, es_api_key: str = None) -> dict:
     """
     Perform automated triage of a ticket based on its text.
 
@@ -159,7 +159,7 @@ def triage_ticket(ticket_id: str, force: bool = False) -> dict:
             "ticket_id": The ID of the ticket being triaged
             "update": A dictionary containing the updated fields of the ticket, including the triage decision and any additional metadata
     """
-    client = get_client()
+    client = get_client(es_url, es_api_key)
 
     ticket = get_ticket(client, ticket_id)
 
@@ -446,10 +446,22 @@ def get_ticket_bug_id(client, ticket_id: str) -> str | None:
 
 
 if __name__ == "__main__":
+    import os
+    from pathlib import Path
+    from dotenv import load_dotenv
+
+    env_path = Path(__file__).resolve().parent / ".env"
+    load_dotenv(dotenv_path=str(env_path))
+
     parser = argparse.ArgumentParser(description="Support Triage + Auto Resolution Agent")
     parser.add_argument("--ticket", required=True, help="Ticket ID like T-1001")
     parser.add_argument("--force", action="store_true", help="Re-run triage even if already triaged")
     args = parser.parse_args()
 
-    triage_ticket(args.ticket, force=args.force)
+    triage_ticket(
+        args.ticket,
+        force=args.force,
+        es_url=os.getenv("ELASTIC_URL"),
+        es_api_key=os.getenv("ELASTIC_CLIENT_API_KEY"),
+    )
 

@@ -8,3 +8,5 @@ venv/
 env*
 dist/
 build/
+app.db
+.encryption_key

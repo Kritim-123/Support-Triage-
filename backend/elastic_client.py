@@ -1,33 +1,11 @@
 from elasticsearch import Elasticsearch, helpers
-from dotenv import load_dotenv
-import os
 from datetime import datetime, timezone
 import uuid
-from pathlib import Path
-
-# ------------------------------------------------------------
-# Env + client
-# ------------------------------------------------------------
-ENV_PATH = Path(__file__).resolve().parent / ".env"
-if not ENV_PATH.exists():
-    raise FileNotFoundError(f".env not found at: {ENV_PATH}")
-
-# Always pass a string path (some dotenv versions are picky)
-load_dotenv(dotenv_path=str(ENV_PATH))
-
-ELASTIC_URL = os.getenv("ELASTIC_URL")
-ELASTIC_API_KEY = os.getenv("ELASTIC_CLIENT_API_KEY")
-
-if not ELASTIC_API_KEY:
-    raise ValueError("Missing ELASTIC_CLIENT_API_KEY in backend/.env")
 
 
-def get_client() -> Elasticsearch:
-    """Create and return an Elasticsearch client."""
-    return Elasticsearch(
-        ELASTIC_URL,
-        api_key=ELASTIC_API_KEY
-    )
+def get_client(es_url: str, es_api_key: str) -> Elasticsearch:
+    """Create and return an Elasticsearch client using provided credentials."""
+    return Elasticsearch(es_url, api_key=es_api_key)
 
 
 # Allow semantic model to load if needed
@@ -182,7 +160,16 @@ def semantic_search(client: Elasticsearch, index_name: str, field: str, query: s
 # Demo runner (only runs when executed directly)
 # ------------------------------------------------------------
 def _demo():
-    client = get_client()
+    import os
+    from pathlib import Path
+    from dotenv import load_dotenv
+
+    env_path = Path(__file__).resolve().parent / ".env"
+    load_dotenv(dotenv_path=str(env_path))
+    es_url = os.getenv("ELASTIC_URL")
+    es_api_key = os.getenv("ELASTIC_CLIENT_API_KEY")
+
+    client = get_client(es_url, es_api_key)
     ensure_indices(client)
 
     now = datetime.now(timezone.utc).isoformat()
