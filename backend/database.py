@@ -76,6 +76,7 @@ def init_db():
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
             name       TEXT    NOT NULL,
             email      TEXT    NOT NULL UNIQUE,
+            role       TEXT    NOT NULL DEFAULT 'employee',
             es_url     TEXT    NOT NULL,
             es_api_key TEXT    NOT NULL,
             created_at TEXT    NOT NULL
@@ -87,11 +88,18 @@ def init_db():
             expires_at TEXT NOT NULL
         );
     """)
+    # Migration: add role column to existing databases
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'employee'")
+    except sqlite3.OperationalError:
+        pass  # column already exists
     conn.commit()
     conn.close()
 
 
-def upsert_user(name: str, email: str, es_url: str, es_api_key: str) -> dict:
+def upsert_user(name: str, email: str, es_url: str, es_api_key: str, role: str = "employee") -> dict:
+    if role not in ("admin", "employee"):
+        raise ValueError(f"Invalid role: {role!r}. Must be 'admin' or 'employee'.")
     conn = _connect()
     now = datetime.now(timezone.utc).isoformat()
     enc_url = _encrypt(es_url)
@@ -100,14 +108,14 @@ def upsert_user(name: str, email: str, es_url: str, es_api_key: str) -> dict:
     row = cur.fetchone()
     if row:
         conn.execute(
-            "UPDATE users SET name=?, es_url=?, es_api_key=?, created_at=? WHERE email=?",
-            (name, enc_url, enc_key, now, email),
+            "UPDATE users SET name=?, role=?, es_url=?, es_api_key=?, created_at=? WHERE email=?",
+            (name, role, enc_url, enc_key, now, email),
         )
         user_id = row["id"]
     else:
         cur = conn.execute(
-            "INSERT INTO users (name, email, es_url, es_api_key, created_at) VALUES (?, ?, ?, ?, ?)",
-            (name, email, enc_url, enc_key, now),
+            "INSERT INTO users (name, email, role, es_url, es_api_key, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, email, role, enc_url, enc_key, now),
         )
         user_id = cur.lastrowid
     conn.commit()

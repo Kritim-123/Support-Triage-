@@ -6,6 +6,7 @@ export default function SetupPage({ onLogin }) {
   const [email, setEmail] = useState("");
   const [esUrl, setEsUrl] = useState("");
   const [esApiKey, setEsApiKey] = useState("");
+  const [role, setRole] = useState("employee");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -22,6 +23,7 @@ export default function SetupPage({ onLogin }) {
       const res = await postJson("/api/auth/setup", {
         name,
         email,
+        role,
         es_url: esUrl,
         es_api_key: esApiKey,
       });
@@ -163,6 +165,22 @@ export default function SetupPage({ onLogin }) {
               placeholder="jane@company.com"
             />
           </label>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span style={{ fontSize: 13, fontWeight: 500, color: "#8a8a8f" }}>Role</span>
+            <div style={roleToggleContainer}>
+              {["employee", "admin"].map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRole(r)}
+                  style={roleToggleBtn(role === r)}
+                >
+                  {r === "employee" ? "Employee" : "Admin"}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <label style={labelStyle}>
             Elasticsearch URL
@@ -465,6 +483,31 @@ const abBannerWarn = {
   padding: "12px 16px",
   color: "#f59e0b",
 };
+
+const roleToggleContainer = {
+  display: "flex",
+  borderRadius: 10,
+  border: "1px solid #2a2a2e",
+  background: "#0a0a0b",
+  overflow: "hidden",
+};
+
+function roleToggleBtn(active) {
+  return {
+    flex: 1,
+    padding: "9px 0",
+    border: "none",
+    background: active
+      ? "linear-gradient(135deg, #0992C2, #0AC4E0)"
+      : "transparent",
+    color: active ? "#fff" : "#8a8a8f",
+    fontSize: 13,
+    fontWeight: active ? 600 : 400,
+    cursor: "pointer",
+    transition: "all 0.2s ease",
+    fontFamily: "'Inter', system-ui, sans-serif",
+  };
+}
 
 const abEnableBtn = {
   padding: "8px 16px",

@@ -220,6 +220,25 @@ function Sidebar({ page, setPage, user, onLogout }) {
           }}>
             {user.name}
           </div>
+          <span style={{
+            display: "inline-block",
+            fontSize: 10,
+            fontWeight: 600,
+            padding: "2px 8px",
+            borderRadius: 6,
+            background: (user.role || "employee") === "admin"
+              ? "rgba(245, 158, 11, 0.15)"
+              : "rgba(10, 196, 224, 0.15)",
+            color: (user.role || "employee") === "admin"
+              ? "#f59e0b"
+              : "#0AC4E0",
+            textTransform: "capitalize",
+            letterSpacing: "0.02em",
+            marginTop: 2,
+            marginBottom: 2,
+          }}>
+            {(user.role || "employee") === "admin" ? "Admin" : "Employee"}
+          </span>
           <button
             onClick={onLogout}
             style={{

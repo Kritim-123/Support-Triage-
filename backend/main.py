@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from typing import List
+from typing import List, Literal
 import uuid
 from datetime import datetime, timezone
 from pydantic import BaseModel
@@ -43,6 +43,7 @@ def startup():
 class SetupRequest(BaseModel):
     name: str
     email: str
+    role: Literal["admin", "employee"] = "employee"
     es_url: str
     es_api_key: str
 
@@ -73,12 +74,12 @@ def auth_setup(req: SetupRequest):
         agent_builder_error = str(e)
 
     # Upsert user and create session
-    user = upsert_user(req.name, req.email, req.es_url, req.es_api_key)
+    user = upsert_user(req.name, req.email, req.es_url, req.es_api_key, role=req.role)
     token = create_session(user["id"])
 
     result = {
         "token": token,
-        "user": {"id": user["id"], "name": user["name"], "email": user["email"]},
+        "user": {"id": user["id"], "name": user["name"], "email": user["email"], "role": user["role"]},
         "agent_builder": {"ok": agent_builder_ok},
     }
     if agent_builder_error:
@@ -89,7 +90,7 @@ def auth_setup(req: SetupRequest):
 @app.get("/api/auth/me")
 def auth_me(request: Request):
     user = get_current_user(request)
-    return {"user": {"id": user["id"], "name": user["name"], "email": user["email"]}}
+    return {"user": {"id": user["id"], "name": user["name"], "email": user["email"], "role": user["role"]}}
 
 
 @app.post("/api/auth/logout")
