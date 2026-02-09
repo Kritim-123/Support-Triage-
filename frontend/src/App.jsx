@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import BulkImportPage from "./pages/BulkImportPage";
 import DashboardPage from "./pages/DashboardPage";
+import ReviewPage from "./pages/ReviewPage";
 import RunTriagePage from "./pages/RunTriagePage";
 import SetupPage from "./pages/SetupPage";
 import { getJson, postJson, getToken, clearToken } from "./api";
@@ -64,6 +65,7 @@ export default function App() {
     dashboard: <DashboardPage onNavigate={setPage} />,
     import: <BulkImportPage />,
     triage: <RunTriagePage />,
+    review: <ReviewPage />,
   };
 
   return (
@@ -85,6 +87,7 @@ const NAV_ITEMS = [
   { key: "dashboard", label: "Dashboard", icon: "\u25C8" },
   { key: "import", label: "Import Data", icon: "\u21E9" },
   { key: "triage", label: "Run Triage", icon: "\u26A1" },
+  { key: "review", label: "Review", icon: "\u2611" },
 ];
 
 function Sidebar({ page, setPage, user, onLogout }) {

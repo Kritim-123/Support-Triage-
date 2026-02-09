@@ -261,6 +261,64 @@ def run_triage(req: RunTriageReq, request: Request):
     }
 
 
+@app.get("/api/tickets/triaged")
+def get_triaged_tickets(request: Request):
+    """Return all tickets with status triaged or needs_review."""
+    client = get_es_client(request)
+    try:
+        resp = client.search(
+            index="tickets",
+            size=1000,
+            query={
+                "terms": {"status": ["triaged", "needs_review"]}
+            },
+            sort=[{"created_at": {"order": "desc"}}],
+        )
+        tickets = []
+        for hit in resp["hits"]["hits"]:
+            doc = hit["_source"]
+            doc.setdefault("ticket_id", hit["_id"])
+            tickets.append(doc)
+        return {"tickets": tickets}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ReviewAction(BaseModel):
+    action: str  # "approve" or "reject"
+
+
+@app.post("/api/tickets/{ticket_id}/review")
+def review_ticket(ticket_id: str, req: ReviewAction, request: Request):
+    """Approve or reject a ticket that needs human review."""
+    user = get_current_user(request)
+    client = get_es_client(request)
+
+    if req.action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="action must be 'approve' or 'reject'")
+
+    # Verify ticket exists
+    try:
+        get_ticket(client, ticket_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found")
+
+    if req.action == "approve":
+        update_ticket(client, ticket_id, {"status": "triaged", "review_required": False})
+    else:
+        update_ticket(client, ticket_id, {"status": "rejected"})
+
+    log_action(
+        client,
+        ticket_id=ticket_id,
+        action_type=f"human_{req.action}",
+        reason=f"Human review: {req.action}d by {user.get('name', 'unknown')}",
+        payload={"action": req.action, "reviewer": user.get("name")},
+    )
+
+    return {"ok": True, "ticket_id": ticket_id, "new_status": "triaged" if req.action == "approve" else "rejected"}
+
+
 @app.get("/api/stats")
 def get_stats(request: Request):
     """Return live ticket counts from Elasticsearch."""
