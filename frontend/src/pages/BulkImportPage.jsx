@@ -67,6 +67,7 @@ export default function BulkImportPage() {
 
         <main style={card}>
           <JsonImportPanel
+            key={tab}
             kind={tab}
             label={cfg.label}
             endpoint={cfg.endpoint}

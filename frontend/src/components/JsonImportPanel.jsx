@@ -26,13 +26,6 @@ export default function JsonImportPanel({ kind, label, endpoint, example }) {
     };
   }, [result]);
 
-  function setExampleData() {
-    setText(example);
-    setParsedCount(null);
-    setError("");
-    setResult(null);
-  }
-
   function validate() {
     setError("");
     setResult(null);
@@ -92,10 +85,6 @@ export default function JsonImportPanel({ kind, label, endpoint, example }) {
       </p>
 
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 14 }}>
-        <button onClick={setExampleData} style={btn}>
-          Load Example
-        </button>
-
         <label style={{ ...btn, display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
           <span>Upload .json</span>
           <input
