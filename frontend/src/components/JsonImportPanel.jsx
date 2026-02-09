@@ -26,7 +26,7 @@ export default function JsonImportPanel({ kind, label, endpoint, example }) {
     };
   }, [result]);
 
-  function setExample(key) {
+  function setExampleData() {
     setText(example);
     setParsedCount(null);
     setError("");
@@ -78,39 +78,25 @@ export default function JsonImportPanel({ kind, label, endpoint, example }) {
     } catch (err) {
       setError(err.message || "Could not read/parse file");
     } finally {
-      // allow re-upload same file
       e.target.value = "";
     }
   }
 
   return (
-    <div style={{ padding: 16 }}>
-      <h2 style={{ margin: "8px 0" }}>{label} Import</h2>
-      <p style={{ marginTop: 0, color: "#444" }}>
-        Paste a <b>JSON array</b> of {kind}. Validate first, then import to
-        Elasticsearch.
+    <div style={{ padding: 4 }}>
+      <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, color: "#f0f0f0" }}>
+        {label} Import
+      </h2>
+      <p style={{ marginTop: 0, marginBottom: 16, color: "#8a8a8f", fontSize: 14 }}>
+        Paste a <strong style={{ color: "#b0b0b5" }}>JSON array</strong> of {kind}. Validate first, then import.
       </p>
 
-      <div
-        style={{
-          display: "flex",
-          gap: 10,
-          alignItems: "center",
-          flexWrap: "wrap",
-        }}
-      >
-        <button onClick={setExample} style={btn()}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 14 }}>
+        <button onClick={setExampleData} style={btn}>
           Load Example
         </button>
 
-        <label
-          style={{
-            ...btn(),
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
+        <label style={{ ...btn, display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
           <span>Upload .json</span>
           <input
             type="file"
@@ -120,113 +106,133 @@ export default function JsonImportPanel({ kind, label, endpoint, example }) {
           />
         </label>
 
-        <button onClick={validate} style={btn()}>
+        <button onClick={validate} style={btn}>
           Validate
         </button>
 
-        <button
-          onClick={importNow}
-          disabled={loading}
-          style={btnPrimary(loading)}
-        >
+        <button onClick={importNow} disabled={loading} style={btnPrimary(loading)}>
           {loading ? "Importing..." : "Import"}
         </button>
 
         {parsedCount !== null && (
-          <span style={{ color: "green" }}>✅ Parsed {parsedCount} items</span>
+          <span style={{ color: "#22c55e", fontSize: 13, fontWeight: 500 }}>
+            {"\u2713"} Parsed {parsedCount} items
+          </span>
         )}
       </div>
 
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
-        style={editor()}
+        style={editor}
         placeholder="Paste JSON array here..."
+        className="mono"
       />
 
       {error && (
-        <div style={alertBox("crimson")}>
-          <b>❌ Error:</b> {error}
+        <div style={alertError}>
+          <strong>Error:</strong> {error}
         </div>
       )}
 
       {stats && (
-        <div style={alertBox("#0b5")}>
-          <b>Import result:</b> received {stats.received}, success{" "}
+        <div style={alertSuccess}>
+          <strong>Import result:</strong> received {stats.received}, success{" "}
           {stats.success}, errors {stats.errCount}
         </div>
       )}
 
       {result?.errors?.length ? (
         <details style={{ marginTop: 10 }}>
-          <summary>View errors ({result.errors.length})</summary>
-          <pre style={preBox()}>{JSON.stringify(result.errors, null, 2)}</pre>
+          <summary style={{ cursor: "pointer", color: "#8a8a8f", fontSize: 13 }}>
+            View errors ({result.errors.length})
+          </summary>
+          <pre style={preBox} className="mono">{JSON.stringify(result.errors, null, 2)}</pre>
         </details>
       ) : null}
 
       {result && (
         <details style={{ marginTop: 10 }}>
-          <summary>View full response</summary>
-          <pre style={preBox()}>{JSON.stringify(result, null, 2)}</pre>
+          <summary style={{ cursor: "pointer", color: "#8a8a8f", fontSize: 13 }}>
+            View full response
+          </summary>
+          <pre style={preBox} className="mono">{JSON.stringify(result, null, 2)}</pre>
         </details>
       )}
     </div>
   );
 }
 
-function btn() {
-  return {
-    padding: "10px 12px",
-    borderRadius: 10,
-    border: "1px solid #ddd",
-    background: "white",
-    cursor: "pointer",
-  };
-}
+const btn = {
+  padding: "8px 14px",
+  borderRadius: 10,
+  border: "1px solid #2a2a2e",
+  background: "transparent",
+  color: "#b0b0b5",
+  cursor: "pointer",
+  fontSize: 13,
+  fontWeight: 500,
+  transition: "all 0.15s ease",
+  fontFamily: "'Inter', system-ui, sans-serif",
+};
 
 function btnPrimary(disabled) {
   return {
-    ...btn(),
-    border: "1px solid #222",
-    background: disabled ? "#eee" : "#111",
-    color: disabled ? "#666" : "white",
+    ...btn,
+    border: "none",
+    background: disabled
+      ? "rgba(9, 146, 194, 0.3)"
+      : "linear-gradient(135deg, #0992C2, #0AC4E0)",
+    color: disabled ? "#8a8a8f" : "white",
+    fontWeight: 600,
+    cursor: disabled ? "not-allowed" : "pointer",
   };
 }
 
-function alertBox(color) {
-  return {
-    marginTop: 12,
-    padding: 12,
-    borderRadius: 12,
-    border: `1px solid ${color}`,
-    background: "#fafafa",
-  };
-}
+const editor = {
+  width: "100%",
+  display: "block",
+  padding: 14,
+  borderRadius: 12,
+  border: "1px solid #2a2a2e",
+  background: "#0a0a0b",
+  color: "#e0e0e5",
+  minHeight: 320,
+  resize: "vertical",
+  fontSize: 13,
+  lineHeight: 1.5,
+  outline: "none",
+  transition: "border-color 0.2s ease",
+};
 
-function preBox() {
-  return {
-    marginTop: 8,
-    padding: 12,
-    borderRadius: 12,
-    background: "#f7f7f7",
-    border: "1px solid #eee",
-    overflow: "auto",
-  };
-}
-function editor() {
-  return {
-    width: "100%",
-    maxWidth: "100%",
-    boxSizing: "border-box",
-    display: "block",
-    padding: 12,
-    borderRadius: 12,
-    border: "1px solid #ddd",
-    minHeight: 320,
-    resize: "vertical",
-    fontFamily:
-      "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-    fontSize: 13,
-    lineHeight: 1.45,
-  };
-}
+const alertError = {
+  marginTop: 14,
+  padding: "12px 16px",
+  borderRadius: 12,
+  background: "rgba(239, 68, 68, 0.08)",
+  border: "1px solid rgba(239, 68, 68, 0.2)",
+  color: "#ef4444",
+  fontSize: 13,
+};
+
+const alertSuccess = {
+  marginTop: 14,
+  padding: "12px 16px",
+  borderRadius: 12,
+  background: "rgba(34, 197, 94, 0.08)",
+  border: "1px solid rgba(34, 197, 94, 0.2)",
+  color: "#22c55e",
+  fontSize: 13,
+};
+
+const preBox = {
+  marginTop: 8,
+  padding: 14,
+  borderRadius: 12,
+  background: "#0a0a0b",
+  border: "1px solid #2a2a2e",
+  overflow: "auto",
+  color: "#b0b0b5",
+  fontSize: 12,
+  lineHeight: 1.5,
+};

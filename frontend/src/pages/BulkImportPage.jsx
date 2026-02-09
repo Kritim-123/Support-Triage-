@@ -43,79 +43,87 @@ export default function BulkImportPage() {
   const [tab, setTab] = useState("tickets");
   const cfg = useMemo(() => CONFIG[tab], [tab]);
 
-  function setExample(key) {
-    setText(example);
-    setParsedCount(null);
-    setError("");
-    setResult(null);
-    setTab(key);
-  }
-
   return (
-    <div style={shell()}>
-      <header style={{ marginBottom: 16 }}>
-        <h1 style={{ margin: "8px 0" }}>Support Triage Agent — Bulk Import</h1>
-        <p style={{ marginTop: 0, color: "#444" }}>
-          Add your own data. Import Tickets, KB Docs, and Resolutions into
-          Elasticsearch.
-        </p>
-      </header>
+    <div style={shell}>
+      <div style={{ animation: "fadeIn 0.4s ease" }}>
+        <header style={{ marginBottom: 20 }}>
+          <h1 style={pageTitle}>Bulk Import</h1>
+          <p style={pageDesc}>
+            Import Tickets, KB Docs, and Resolutions into Elasticsearch.
+          </p>
+        </header>
 
-      <nav style={tabs()}>
-        {Object.entries(CONFIG).map(([key, val]) => (
-          <button
-            key={key}
-            onClick={() => setTab(key)}
-            style={tabBtn(key === tab)}
-          >
-            {val.label}
-          </button>
-        ))}
-      </nav>
+        <nav style={tabsRow}>
+          {Object.entries(CONFIG).map(([key, val]) => (
+            <button
+              key={key}
+              onClick={() => setTab(key)}
+              style={tabPill(key === tab)}
+            >
+              {val.label}
+            </button>
+          ))}
+        </nav>
 
-      <main style={card()}>
-        <JsonImportPanel
-          kind={tab}
-          label={cfg.label}
-          endpoint={cfg.endpoint}
-          example={cfg.example}
-        />
-      </main>
+        <main style={card}>
+          <JsonImportPanel
+            kind={tab}
+            label={cfg.label}
+            endpoint={cfg.endpoint}
+            example={cfg.example}
+          />
+        </main>
+      </div>
     </div>
   );
 }
 
-function shell() {
+const shell = {
+  maxWidth: 960,
+  margin: "0 auto",
+  padding: "40px 24px",
+  fontFamily: "'Inter', system-ui, sans-serif",
+};
+
+const pageTitle = {
+  margin: "0 0 4px",
+  fontSize: 28,
+  fontWeight: 700,
+  color: "#f0f0f0",
+};
+
+const pageDesc = {
+  margin: "0 0 0",
+  color: "#8a8a8f",
+  fontSize: 15,
+};
+
+const tabsRow = {
+  display: "flex",
+  gap: 8,
+  flexWrap: "wrap",
+  marginBottom: 16,
+};
+
+function tabPill(active) {
   return {
-    maxWidth: 980,
-    margin: "32px auto",
-    padding: "0 16px",
-    fontFamily: "system-ui",
-    boxSizing: "border-box",
+    padding: "10px 18px",
+    borderRadius: 999,
+    border: "1px solid " + (active ? "#0992C2" : "#2a2a2e"),
+    background: active ? "rgba(9, 146, 194, 0.12)" : "transparent",
+    color: active ? "#F6E7BC" : "#8a8a8f",
+    cursor: "pointer",
+    fontSize: 14,
+    fontWeight: active ? 600 : 400,
+    transition: "all 0.15s ease",
+    fontFamily: "'Inter', system-ui, sans-serif",
   };
 }
 
-function card() {
-  return {
-    width: "100%",
-    boxSizing: "border-box",
-    border: "1px solid #eee",
-    borderRadius: 16,
-    background: "white",
-    padding: 16,
-    overflow: "hidden",
-  };
-}
-function tabs() {
-  return { display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 };
-}
-function tabBtn(active) {
-  return {
-    padding: "10px 12px",
-    borderRadius: 999,
-    border: "1px solid #ddd",
-    background: active ? "#111" : "white",
-    color: active ? "white" : "#111",
-    cursor: "pointer",
-  };
-}
+const card = {
+  background: "#141416",
+  border: "1px solid #2a2a2e",
+  borderRadius: 16,
+  padding: 20,
+  overflow: "hidden",
+};

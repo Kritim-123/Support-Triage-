@@ -261,6 +261,43 @@ def run_triage(req: RunTriageReq, request: Request):
     }
 
 
+@app.get("/api/stats")
+def get_stats(request: Request):
+    """Return live ticket counts from Elasticsearch."""
+    client = get_es_client(request)
+
+    try:
+        total = client.count(index="tickets")["count"]
+    except Exception:
+        total = 0
+
+    try:
+        triaged = client.count(index="tickets", body={
+            "query": {"term": {"status": "triaged"}}
+        })["count"]
+    except Exception:
+        triaged = 0
+
+    try:
+        needs_review = client.count(index="tickets", body={
+            "query": {"term": {"status": "needs_review"}}
+        })["count"]
+    except Exception:
+        needs_review = 0
+
+    try:
+        bugs = client.count(index="bugs")["count"]
+    except Exception:
+        bugs = 0
+
+    return {
+        "total": total,
+        "triaged": triaged,
+        "needs_review": needs_review,
+        "bugs": bugs,
+    }
+
+
 @app.get("/health")
 def health():
     return {"ok": True}

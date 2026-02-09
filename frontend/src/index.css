@@ -1,21 +1,158 @@
+/* ── Design Tokens ── */
 :root {
-  font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial,
-    sans-serif;
-  color: #111;
-  background: #f6f6f6;
+  --bg: #0a0a0b;
+  --card: #141416;
+  --border: #2a2a2e;
+  --text: #f0f0f0;
+  --text-muted: #8a8a8f;
+  --accent: #0992C2;
+  --accent-blue: #0AC4E0;
+  --accent-deep: #0B2D72;
+  --accent-warm: #F6E7BC;
+  --p0: #ef4444;
+  --p1: #f59e0b;
+  --p2: #3b82f6;
+  --success: #22c55e;
+
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  color: var(--text);
+  background: var(--bg);
 }
 
-html,
-body {
+/* ── Reset ── */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
   height: 100%;
+  margin: 0;
 }
 
 body {
-  margin: 0;
-  display: block;
   min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
 }
 
 #root {
   min-height: 100%;
+}
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a2a2e;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3a3a3e;
+}
+
+/* ── Selection ── */
+::selection {
+  background: rgba(9, 146, 194, 0.3);
+  color: #fff;
+}
+
+/* ── Keyframes ── */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-12px); }
+}
+
+@keyframes gradientMove {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes progressFill {
+  from { width: 0%; }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Utility: Glass Card ── */
+.glass-card {
+  background: rgba(20, 20, 22, 0.8);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+/* ── Utility: Priority Badges ── */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.badge-p0 { background: rgba(239, 68, 68, 0.15); color: var(--p0); border: 1px solid rgba(239, 68, 68, 0.3); }
+.badge-p1 { background: rgba(245, 158, 11, 0.15); color: var(--p1); border: 1px solid rgba(245, 158, 11, 0.3); }
+.badge-p2 { background: rgba(59, 130, 246, 0.15); color: var(--p2); border: 1px solid rgba(59, 130, 246, 0.3); }
+.badge-default { background: rgba(138, 138, 143, 0.15); color: var(--text-muted); border: 1px solid rgba(138, 138, 143, 0.3); }
+
+/* ── Utility: Progress Bar ── */
+.progress-track {
+  width: 100%;
+  height: 6px;
+  background: var(--border);
+  border-radius: 3px;
+  overflow: hidden;
+  position: relative;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-blue));
+  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+  position: relative;
+}
+
+.progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s ease-in-out infinite;
+}
+
+/* ── Utility: Code Font ── */
+.mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }

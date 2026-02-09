@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import BulkImportPage from "./pages/BulkImportPage";
+import DashboardPage from "./pages/DashboardPage";
 import RunTriagePage from "./pages/RunTriagePage";
 import SetupPage from "./pages/SetupPage";
 import { getJson, postJson, getToken, clearToken } from "./api";
 
 export default function App() {
-  const [page, setPage] = useState("import");
+  const [page, setPage] = useState("dashboard");
   const [user, setUser] = useState(null);
   const [checking, setChecking] = useState(true);
 
@@ -32,8 +33,25 @@ export default function App() {
 
   if (checking) {
     return (
-      <div style={{ display: "flex", justifyContent: "center", alignItems: "center", height: "100vh", fontFamily: "system-ui" }}>
-        Loading...
+      <div style={{
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "center",
+        alignItems: "center",
+        height: "100vh",
+        background: "#0a0a0b",
+        color: "#f0f0f0",
+        gap: 16,
+      }}>
+        <div style={{
+          width: 40,
+          height: 40,
+          border: "3px solid #2a2a2e",
+          borderTopColor: "#0992C2",
+          borderRadius: "50%",
+          animation: "spin 0.8s linear infinite",
+        }} />
+        <span style={{ color: "#8a8a8f", fontSize: 14 }}>Loading...</span>
       </div>
     );
   }
@@ -42,72 +60,179 @@ export default function App() {
     return <SetupPage onLogin={(u) => setUser(u)} />;
   }
 
+  const pages = {
+    dashboard: <DashboardPage onNavigate={setPage} />,
+    import: <BulkImportPage />,
+    triage: <RunTriagePage />,
+  };
+
   return (
-    <div>
-      <TopNav page={page} setPage={setPage} user={user} onLogout={handleLogout} />
-      {page === "import" ? <BulkImportPage /> : <RunTriagePage />}
+    <div style={{ display: "flex", minHeight: "100vh", background: "#0a0a0b" }}>
+      <Sidebar page={page} setPage={setPage} user={user} onLogout={handleLogout} />
+      <main style={{
+        flex: 1,
+        marginLeft: 240,
+        minHeight: "100vh",
+        animation: "fadeIn 0.3s ease",
+      }}>
+        {pages[page] || pages.dashboard}
+      </main>
     </div>
   );
 }
 
-function TopNav({ page, setPage, user, onLogout }) {
+const NAV_ITEMS = [
+  { key: "dashboard", label: "Dashboard", icon: "\u25C8" },
+  { key: "import", label: "Import Data", icon: "\u21E9" },
+  { key: "triage", label: "Run Triage", icon: "\u26A1" },
+];
+
+function Sidebar({ page, setPage, user, onLogout }) {
   return (
-    <div style={nav()}>
-      <div style={{ display: "flex", gap: 8 }}>
-        <button
-          onClick={() => setPage("import")}
-          style={navBtn(page === "import")}
-        >
-          Bulk Import
-        </button>
-        <button
-          onClick={() => setPage("triage")}
-          style={navBtn(page === "triage")}
-        >
-          Run Triage
-        </button>
+    <aside style={{
+      position: "fixed",
+      top: 0,
+      left: 0,
+      bottom: 0,
+      width: 240,
+      background: "rgba(20, 20, 22, 0.9)",
+      backdropFilter: "blur(20px)",
+      WebkitBackdropFilter: "blur(20px)",
+      borderRight: "1px solid #2a2a2e",
+      display: "flex",
+      flexDirection: "column",
+      zIndex: 50,
+      fontFamily: "'Inter', system-ui, sans-serif",
+    }}>
+      {/* Brand */}
+      <div style={{
+        padding: "24px 20px 20px",
+        borderBottom: "1px solid #2a2a2e",
+      }}>
+        <div style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+        }}>
+          <div style={{
+            width: 32,
+            height: 32,
+            borderRadius: 8,
+            background: "linear-gradient(135deg, #0992C2, #0AC4E0)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            fontSize: 16,
+            fontWeight: 700,
+            color: "#fff",
+          }}>
+            T
+          </div>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: "#f0f0f0" }}>
+              Triage Agent
+            </div>
+            <div style={{ fontSize: 11, color: "#8a8a8f" }}>
+              AI Support Engine
+            </div>
+          </div>
+        </div>
       </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        <span style={{ color: "#666", fontSize: 14 }}>{user.name}</span>
-        <button onClick={onLogout} style={logoutBtn}>
-          Logout
-        </button>
+
+      {/* Nav Items */}
+      <nav style={{ flex: 1, padding: "12px 8px" }}>
+        {NAV_ITEMS.map((item) => {
+          const active = page === item.key;
+          return (
+            <button
+              key={item.key}
+              onClick={() => setPage(item.key)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                width: "100%",
+                padding: "10px 12px",
+                marginBottom: 2,
+                borderRadius: 10,
+                border: "none",
+                background: active
+                  ? "rgba(9, 146, 194, 0.12)"
+                  : "transparent",
+                color: active ? "#F6E7BC" : "#8a8a8f",
+                fontSize: 14,
+                fontWeight: active ? 600 : 400,
+                cursor: "pointer",
+                transition: "all 0.15s ease",
+                textAlign: "left",
+                fontFamily: "inherit",
+              }}
+              onMouseEnter={(e) => {
+                if (!active) e.currentTarget.style.background = "rgba(255,255,255,0.04)";
+              }}
+              onMouseLeave={(e) => {
+                if (!active) e.currentTarget.style.background = "transparent";
+              }}
+            >
+              <span style={{ fontSize: 16, width: 20, textAlign: "center" }}>
+                {item.icon}
+              </span>
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* User Info */}
+      <div style={{
+        padding: "16px 14px",
+        borderTop: "1px solid #2a2a2e",
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+      }}>
+        <div style={{
+          width: 32,
+          height: 32,
+          borderRadius: "50%",
+          background: "linear-gradient(135deg, #0AC4E0, #0992C2)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          fontSize: 13,
+          fontWeight: 600,
+          color: "#fff",
+          flexShrink: 0,
+        }}>
+          {user.name?.charAt(0)?.toUpperCase() || "U"}
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{
+            fontSize: 13,
+            fontWeight: 500,
+            color: "#f0f0f0",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}>
+            {user.name}
+          </div>
+          <button
+            onClick={onLogout}
+            style={{
+              background: "none",
+              border: "none",
+              padding: 0,
+              color: "#ef4444",
+              fontSize: 12,
+              cursor: "pointer",
+              fontFamily: "inherit",
+            }}
+          >
+            Sign out
+          </button>
+        </div>
       </div>
-    </div>
+    </aside>
   );
 }
-
-function nav() {
-  return {
-    position: "sticky",
-    top: 0,
-    zIndex: 10,
-    background: "white",
-    borderBottom: "1px solid #eee",
-    padding: "12px 16px",
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    fontFamily: "system-ui",
-  };
-}
-function navBtn(active) {
-  return {
-    padding: "8px 12px",
-    borderRadius: 999,
-    border: "1px solid #ddd",
-    background: active ? "#111" : "white",
-    color: active ? "white" : "#111",
-    cursor: "pointer",
-  };
-}
-
-const logoutBtn = {
-  padding: "6px 12px",
-  borderRadius: 999,
-  border: "1px solid #ddd",
-  background: "white",
-  color: "#c00",
-  cursor: "pointer",
-  fontSize: 13,
-};
