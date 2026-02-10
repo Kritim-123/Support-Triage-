@@ -8,6 +8,7 @@ export default function ReviewPage() {
   const [actionLoading, setActionLoading] = useState({});
   const [expandedAll, setExpandedAll] = useState({});
   const [expandedReview, setExpandedReview] = useState({});
+  const [assignInputs, setAssignInputs] = useState({});
 
   async function fetchTickets() {
     setLoading(true);
@@ -29,7 +30,11 @@ export default function ReviewPage() {
   async function handleReview(ticketId, action) {
     setActionLoading((prev) => ({ ...prev, [ticketId]: action }));
     try {
-      await postJson(`/api/tickets/${ticketId}/review`, { action });
+      const body = { action };
+      if (action === "approve" && assignInputs[ticketId]) {
+        body.assigned_to = assignInputs[ticketId];
+      }
+      await postJson(`/api/tickets/${ticketId}/review`, body);
       setTickets((prev) =>
         prev.map((t) =>
           t.ticket_id === ticketId
@@ -37,12 +42,31 @@ export default function ReviewPage() {
                 ...t,
                 status: action === "approve" ? "triaged" : "rejected",
                 review_required: action === "approve" ? false : t.review_required,
+                assigned_to: action === "approve" ? assignInputs[ticketId] || t.assigned_to : t.assigned_to,
               }
             : t
         )
       );
     } catch (e) {
       setErr(e.message || "Review action failed");
+    } finally {
+      setActionLoading((prev) => ({ ...prev, [ticketId]: null }));
+    }
+  }
+
+  async function handleEscalate(ticketId) {
+    setActionLoading((prev) => ({ ...prev, [ticketId]: "escalate" }));
+    try {
+      await postJson(`/api/tickets/${ticketId}/escalate`, {});
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.ticket_id === ticketId
+            ? { ...t, status: "escalated", priority: "P0", escalated: true }
+            : t
+        )
+      );
+    } catch (e) {
+      setErr(e.message || "Escalation failed");
     } finally {
       setActionLoading((prev) => ({ ...prev, [ticketId]: null }));
     }
@@ -99,7 +123,12 @@ export default function ReviewPage() {
                       }
                       onApprove={() => handleReview(t.ticket_id, "approve")}
                       onReject={() => handleReview(t.ticket_id, "reject")}
+                      onEscalate={() => handleEscalate(t.ticket_id)}
                       actionLoading={actionLoading[t.ticket_id]}
+                      assignTo={assignInputs[t.ticket_id] || ""}
+                      onAssignChange={(val) =>
+                        setAssignInputs((p) => ({ ...p, [t.ticket_id]: val }))
+                      }
                     />
                   ))}
                 </div>
@@ -146,7 +175,7 @@ export default function ReviewPage() {
 }
 
 /* ── Review Card (Needs Human Review section) ── */
-function ReviewCard({ ticket, expanded, onToggle, onApprove, onReject, actionLoading }) {
+function ReviewCard({ ticket, expanded, onToggle, onApprove, onReject, onEscalate, actionLoading, assignTo, onAssignChange }) {
   const t = ticket;
   return (
     <div style={reviewCardOuter}>
@@ -196,6 +225,30 @@ function ReviewCard({ ticket, expanded, onToggle, onApprove, onReject, actionLoa
             </div>
           )}
 
+          {/* Assign To */}
+          <div style={{ marginTop: 14 }}>
+            <div style={{ fontSize: 12, color: "#8a8a8f", marginBottom: 6 }}>Assign To (employee email)</div>
+            <input
+              type="text"
+              placeholder="employee@company.com"
+              value={assignTo}
+              onChange={(e) => onAssignChange(e.target.value)}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: "100%",
+                padding: "8px 12px",
+                borderRadius: 8,
+                border: "1px solid #2a2a2e",
+                background: "#0a0a0b",
+                color: "#f0f0f0",
+                fontSize: 13,
+                fontFamily: "inherit",
+                outline: "none",
+                boxSizing: "border-box",
+              }}
+            />
+          </div>
+
           {/* Action buttons */}
           <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
             <button
@@ -212,6 +265,15 @@ function ReviewCard({ ticket, expanded, onToggle, onApprove, onReject, actionLoa
             >
               {actionLoading === "reject" ? "Rejecting..." : "\u2717 Reject"}
             </button>
+            {(t.priority === "P0" || t.priority === "P1") && t.status !== "escalated" && (
+              <button
+                onClick={(e) => { e.stopPropagation(); onEscalate(); }}
+                disabled={!!actionLoading}
+                style={escalateBtn(!!actionLoading)}
+              >
+                {actionLoading === "escalate" ? "Escalating..." : "\u26A0 Escalate"}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -309,9 +371,14 @@ function StatusBadge({ status }) {
     triaged: { bg: "rgba(34,197,94,0.12)", border: "rgba(34,197,94,0.25)", color: "#22c55e" },
     needs_review: { bg: "rgba(245,158,11,0.12)", border: "rgba(245,158,11,0.25)", color: "#f59e0b" },
     rejected: { bg: "rgba(239,68,68,0.12)", border: "rgba(239,68,68,0.25)", color: "#ef4444" },
+    in_progress: { bg: "rgba(59,130,246,0.12)", border: "rgba(59,130,246,0.25)", color: "#3b82f6" },
+    solved: { bg: "rgba(34,197,94,0.12)", border: "rgba(34,197,94,0.25)", color: "#22c55e" },
+    escalated: { bg: "rgba(239,68,68,0.12)", border: "rgba(239,68,68,0.25)", color: "#ef4444" },
+    no_answer: { bg: "rgba(138,138,143,0.12)", border: "rgba(138,138,143,0.25)", color: "#8a8a8f" },
   };
   const c = colors[status] || { bg: "rgba(138,138,143,0.12)", border: "rgba(138,138,143,0.25)", color: "#8a8a8f" };
-  const label = status === "needs_review" ? "Needs Review" : status || "\u2014";
+  const labels = { needs_review: "Needs Review", in_progress: "In Progress", no_answer: "No Answer" };
+  const label = labels[status] || status || "\u2014";
   return (
     <span style={{
       padding: "2px 8px",
@@ -522,6 +589,21 @@ function rejectBtn(disabled) {
     border: "1px solid rgba(239,68,68,0.3)",
     background: disabled ? "rgba(239,68,68,0.06)" : "rgba(239,68,68,0.12)",
     color: disabled ? "#8a8a8f" : "#ef4444",
+    cursor: disabled ? "not-allowed" : "pointer",
+    fontSize: 13,
+    fontWeight: 600,
+    transition: "all 0.15s ease",
+    fontFamily: "'Inter', system-ui, sans-serif",
+  };
+}
+
+function escalateBtn(disabled) {
+  return {
+    padding: "8px 18px",
+    borderRadius: 10,
+    border: "1px solid rgba(245,158,11,0.3)",
+    background: disabled ? "rgba(245,158,11,0.06)" : "rgba(245,158,11,0.12)",
+    color: disabled ? "#8a8a8f" : "#f59e0b",
     cursor: disabled ? "not-allowed" : "pointer",
     fontSize: 13,
     fontWeight: 600,

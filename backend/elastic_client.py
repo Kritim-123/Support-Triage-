@@ -40,6 +40,14 @@ INDEX_DEFS = {
                 # confidence metrix
                 "confidence": {"type": "float"},
                 "review_required": {"type": "boolean"},
+
+                # assignment & resolution fields
+                "assigned_to": {"type": "keyword"},
+                "escalated": {"type": "boolean"},
+                "escalated_by": {"type": "keyword"},
+                "resolution_notes": {"type": "text"},
+                "outcome": {"type": "keyword"},
+                "resolved_at": {"type": "date"},
             }
         }
     },

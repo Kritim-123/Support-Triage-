@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from pydantic import BaseModel
 from elastic_client import get_client, ensure_indices
-from schemas import TicketIn, KBDocIn, ResolutionIn, TicketCreate
+from schemas import TicketIn, KBDocIn, ResolutionIn, TicketCreate, AssignRequest, OutcomeRequest
 from ingest import bulk_upsert
 from agent import (
     triage_ticket,
@@ -15,10 +15,11 @@ from agent import (
     maybe_create_bug,
     bug_exists_for_ticket,
     get_bug_id_for_ticket,
+    resolve_assist,
 )
-from agent_builder import derive_kibana_url, setup_agent_builder, enable_agent_builder, run_triage as ab_run_triage
+from agent_builder import derive_kibana_url, setup_agent_builder, enable_agent_builder, run_triage as ab_run_triage, run_resolve_assist as ab_run_resolve
 from database import init_db, upsert_user, create_session, get_user_by_session, delete_session
-from auth import get_current_user, get_es_client
+from auth import get_current_user, get_es_client, require_admin, require_employee
 
 app = FastAPI(title="Support Triage Data API")
 
@@ -264,14 +265,14 @@ def run_triage(req: RunTriageReq, request: Request):
 
 @app.get("/api/tickets/triaged")
 def get_triaged_tickets(request: Request):
-    """Return all tickets with status triaged or needs_review."""
+    """Return all tickets with post-triage statuses."""
     client = get_es_client(request)
     try:
         resp = client.search(
             index="tickets",
             size=1000,
             query={
-                "terms": {"status": ["triaged", "needs_review"]}
+                "terms": {"status": ["triaged", "needs_review", "in_progress", "solved", "escalated", "no_answer"]}
             },
             sort=[{"created_at": {"order": "desc"}}],
         )
@@ -287,6 +288,7 @@ def get_triaged_tickets(request: Request):
 
 class ReviewAction(BaseModel):
     action: str  # "approve" or "reject"
+    assigned_to: str | None = None
 
 
 @app.post("/api/tickets/{ticket_id}/review")
@@ -305,7 +307,10 @@ def review_ticket(ticket_id: str, req: ReviewAction, request: Request):
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found")
 
     if req.action == "approve":
-        update_ticket(client, ticket_id, {"status": "triaged", "review_required": False})
+        updates = {"status": "triaged", "review_required": False}
+        if req.assigned_to:
+            updates["assigned_to"] = req.assigned_to
+        update_ticket(client, ticket_id, updates)
     else:
         update_ticket(client, ticket_id, {"status": "rejected"})
 
@@ -349,12 +354,195 @@ def get_stats(request: Request):
     except Exception:
         bugs = 0
 
+    try:
+        in_progress = client.count(index="tickets", body={
+            "query": {"term": {"status": "in_progress"}}
+        })["count"]
+    except Exception:
+        in_progress = 0
+
+    try:
+        solved = client.count(index="tickets", body={
+            "query": {"term": {"status": "solved"}}
+        })["count"]
+    except Exception:
+        solved = 0
+
+    try:
+        escalated = client.count(index="tickets", body={
+            "query": {"term": {"status": "escalated"}}
+        })["count"]
+    except Exception:
+        escalated = 0
+
+    try:
+        no_answer = client.count(index="tickets", body={
+            "query": {"term": {"status": "no_answer"}}
+        })["count"]
+    except Exception:
+        no_answer = 0
+
     return {
         "total": total,
         "triaged": triaged,
         "needs_review": needs_review,
         "bugs": bugs,
+        "in_progress": in_progress,
+        "solved": solved,
+        "escalated": escalated,
+        "no_answer": no_answer,
     }
+
+
+@app.post("/api/tickets/{ticket_id}/assign")
+def assign_ticket(ticket_id: str, req: AssignRequest, request: Request):
+    """Assign a ticket to an employee (admin only)."""
+    user = require_admin(request)
+    client = get_es_client(request)
+
+    try:
+        get_ticket(client, ticket_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found")
+
+    update_ticket(client, ticket_id, {"assigned_to": req.assigned_to, "status": "in_progress"})
+
+    log_action(
+        client,
+        ticket_id=ticket_id,
+        action_type="assigned",
+        reason=f"Assigned to {req.assigned_to} by {user.get('name', 'unknown')}",
+        payload={"assigned_to": req.assigned_to, "assigned_by": user.get("name")},
+    )
+
+    return {"ok": True, "ticket_id": ticket_id, "assigned_to": req.assigned_to}
+
+
+@app.post("/api/tickets/{ticket_id}/escalate")
+def escalate_ticket(ticket_id: str, request: Request):
+    """Escalate a ticket (admin only). Sets priority to P0 and flags as escalated."""
+    user = require_admin(request)
+    client = get_es_client(request)
+
+    try:
+        get_ticket(client, ticket_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found")
+
+    update_ticket(client, ticket_id, {
+        "escalated": True,
+        "escalated_by": user.get("email", user.get("name", "unknown")),
+        "priority": "P0",
+        "status": "escalated",
+    })
+
+    log_action(
+        client,
+        ticket_id=ticket_id,
+        action_type="escalated",
+        reason=f"Escalated by {user.get('name', 'unknown')}",
+        payload={"escalated_by": user.get("name")},
+    )
+
+    return {"ok": True, "ticket_id": ticket_id, "status": "escalated"}
+
+
+@app.get("/api/tickets/queue")
+def get_ticket_queue(request: Request):
+    """Return triaged + in_progress tickets for the employee queue."""
+    get_current_user(request)
+    client = get_es_client(request)
+    try:
+        resp = client.search(
+            index="tickets",
+            size=1000,
+            query={
+                "terms": {"status": ["triaged", "in_progress"]}
+            },
+            sort=[{"created_at": {"order": "desc"}}],
+        )
+        tickets = []
+        for hit in resp["hits"]["hits"]:
+            doc = hit["_source"]
+            doc.setdefault("ticket_id", hit["_id"])
+            tickets.append(doc)
+        return {"tickets": tickets}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/tickets/{ticket_id}/resolve-assist")
+def run_resolve_assist_endpoint(ticket_id: str, request: Request):
+    """Run Resolve Assist — Agent Builder primary, fallback to local."""
+    user = get_current_user(request)
+    es_url = user["es_url"]
+    es_api_key = user["es_api_key"]
+    client = get_client(es_url, es_api_key)
+
+    try:
+        ticket = get_ticket(client, ticket_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found")
+
+    # Mark as in_progress if still triaged
+    if ticket.get("status") == "triaged":
+        update_ticket(client, ticket_id, {"status": "in_progress"})
+
+    ticket_text = ticket.get("text", "")
+    ticket_metadata = {
+        "customer_tier": ticket.get("customer_tier"),
+        "channel": ticket.get("channel"),
+        "product": ticket.get("product"),
+        "category": ticket.get("category"),
+        "priority": ticket.get("priority"),
+    }
+
+    # Try Agent Builder first, fallback to local resolve_assist
+    try:
+        kibana_url = derive_kibana_url(es_url)
+        result = ab_run_resolve(kibana_url, es_api_key, ticket_id, ticket_text, ticket_metadata)
+        result["ticket"] = ticket
+        result["source"] = "agent_builder"
+        return result
+    except Exception:
+        try:
+            result = resolve_assist(ticket_id, es_url, es_api_key)
+            result["source"] = "local"
+            return result
+        except Exception as fallback_err:
+            raise HTTPException(status_code=500, detail=str(fallback_err))
+
+
+@app.post("/api/tickets/{ticket_id}/outcome")
+def mark_outcome(ticket_id: str, req: OutcomeRequest, request: Request):
+    """Mark the outcome of a ticket (solved/escalated/no_answer)."""
+    user = get_current_user(request)
+    client = get_es_client(request)
+
+    try:
+        get_ticket(client, ticket_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found")
+
+    updates = {
+        "status": req.outcome,
+        "outcome": req.outcome,
+        "resolved_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if req.notes:
+        updates["resolution_notes"] = req.notes
+
+    update_ticket(client, ticket_id, updates)
+
+    log_action(
+        client,
+        ticket_id=ticket_id,
+        action_type="outcome_marked",
+        reason=f"Marked as {req.outcome} by {user.get('name', 'unknown')}",
+        payload={"outcome": req.outcome, "notes": req.notes, "marked_by": user.get("name")},
+    )
+
+    return {"ok": True, "ticket_id": ticket_id, "outcome": req.outcome}
 
 
 @app.get("/health")

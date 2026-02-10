@@ -437,6 +437,56 @@ def get_bug_id_for_ticket(client, ticket_id: str) -> str | None:
     return hits[0]["_id"] if hits else None
 
 
+def resolve_assist(ticket_id: str, es_url: str, es_api_key: str) -> dict:
+    """
+    Run Resolve Assist for an employee working on a ticket.
+
+    Gathers KB articles, past resolutions, similar tickets, fix steps,
+    clarification questions, and a draft follow-up message.
+    """
+    client = get_client(es_url, es_api_key)
+    ticket = get_ticket(client, ticket_id)
+    text = ticket.get("text", "")
+
+    kb_hits = semantic_search(client, "kb_docs", "content", text, k=5)
+    resolution_hits = semantic_search(client, "resolutions", "text", text, k=5)
+    similar_raw = semantic_search(client, "tickets", "text", text, k=6)
+    similar_tickets = [h for h in similar_raw if h["_id"] != ticket_id][:5]
+
+    # Build fix steps from top resolution
+    fix_steps = []
+    if resolution_hits:
+        top_fix = resolution_hits[0]["_source"].get("fix", "")
+        import re as _re
+        parts = _re.split(r'\d+[\.\)]\s*', top_fix)
+        fix_steps = [s.strip() for s in parts if s.strip()]
+        if not fix_steps and top_fix.strip():
+            fix_steps = [s.strip() for s in top_fix.split(";") if s.strip()]
+
+    # Clarification questions from missing fields
+    category = ticket.get("category", "unknown")
+    missing = compute_missing_fields(text, category)
+    clarification_questions = [f"Can you provide the {f}?" for f in missing]
+
+    # Draft follow-up from top hits
+    draft_parts = []
+    if kb_hits:
+        draft_parts.append(f"Based on our knowledge base: {kb_hits[0]['_source'].get('content', '')[:300]}")
+    if resolution_hits:
+        draft_parts.append(f"A similar issue was resolved by: {resolution_hits[0]['_source'].get('fix', '')}")
+    draft_followup = "\n\n".join(draft_parts) if draft_parts else "No relevant context found to draft a follow-up."
+
+    return {
+        "ticket": ticket,
+        "kb_hits": [{"_id": h["_id"], "_score": h["_score"], **h["_source"]} for h in kb_hits],
+        "resolution_hits": [{"_id": h["_id"], "_score": h["_score"], **h["_source"]} for h in resolution_hits],
+        "similar_tickets": [{"_id": h["_id"], "_score": h["_score"], **h["_source"]} for h in similar_tickets],
+        "fix_steps": fix_steps,
+        "clarification_questions": clarification_questions,
+        "draft_followup": draft_followup,
+    }
+
+
 def get_ticket_bug_id(client, ticket_id: str) -> str | None:
     """
     Return the bug ID associated with a ticket, or None if the ticket is not found.

@@ -4,12 +4,30 @@ import DashboardPage from "./pages/DashboardPage";
 import ReviewPage from "./pages/ReviewPage";
 import RunTriagePage from "./pages/RunTriagePage";
 import SetupPage from "./pages/SetupPage";
+import MyTicketsPage from "./pages/MyTicketsPage";
+import ResolveAssistPage from "./pages/ResolveAssistPage";
 import { getJson, postJson, getToken, clearToken } from "./api";
+
+function getNavItems(role) {
+  if (role === "admin") {
+    return [
+      { key: "dashboard", label: "Dashboard", icon: "\u25C8" },
+      { key: "import", label: "Import Data", icon: "\u21E9" },
+      { key: "triage", label: "Run Triage", icon: "\u26A1" },
+      { key: "review", label: "Review & Assign", icon: "\u2611" },
+    ];
+  }
+  return [
+    { key: "dashboard", label: "Dashboard", icon: "\u25C8" },
+    { key: "my-tickets", label: "My Tickets", icon: "\u2637" },
+  ];
+}
 
 export default function App() {
   const [page, setPage] = useState("dashboard");
   const [user, setUser] = useState(null);
   const [checking, setChecking] = useState(true);
+  const [selectedTicketId, setSelectedTicketId] = useState(null);
 
   useEffect(() => {
     if (!getToken()) {
@@ -30,6 +48,16 @@ export default function App() {
     }
     clearToken();
     setUser(null);
+  }
+
+  function handleOpenResolve(ticketId) {
+    setSelectedTicketId(ticketId);
+    setPage("resolve-assist");
+  }
+
+  function handleBackToTickets() {
+    setSelectedTicketId(null);
+    setPage("my-tickets");
   }
 
   if (checking) {
@@ -61,16 +89,32 @@ export default function App() {
     return <SetupPage onLogin={(u) => setUser(u)} />;
   }
 
-  const pages = {
-    dashboard: <DashboardPage onNavigate={setPage} />,
+  const role = user.role || "employee";
+
+  const adminPages = {
+    dashboard: <DashboardPage onNavigate={setPage} role={role} />,
     import: <BulkImportPage />,
     triage: <RunTriagePage />,
     review: <ReviewPage />,
   };
 
+  const employeePages = {
+    dashboard: <DashboardPage onNavigate={setPage} role={role} />,
+    "my-tickets": <MyTicketsPage onOpenResolve={handleOpenResolve} />,
+    "resolve-assist": (
+      <ResolveAssistPage
+        ticketId={selectedTicketId}
+        onBack={handleBackToTickets}
+      />
+    ),
+  };
+
+  const pages = role === "admin" ? adminPages : employeePages;
+  const navItems = getNavItems(role);
+
   return (
     <div style={{ display: "flex", minHeight: "100vh", background: "#0a0a0b" }}>
-      <Sidebar page={page} setPage={setPage} user={user} onLogout={handleLogout} />
+      <Sidebar page={page} setPage={setPage} user={user} onLogout={handleLogout} navItems={navItems} />
       <main style={{
         flex: 1,
         marginLeft: 240,
@@ -83,14 +127,7 @@ export default function App() {
   );
 }
 
-const NAV_ITEMS = [
-  { key: "dashboard", label: "Dashboard", icon: "\u25C8" },
-  { key: "import", label: "Import Data", icon: "\u21E9" },
-  { key: "triage", label: "Run Triage", icon: "\u26A1" },
-  { key: "review", label: "Review", icon: "\u2611" },
-];
-
-function Sidebar({ page, setPage, user, onLogout }) {
+function Sidebar({ page, setPage, user, onLogout, navItems }) {
   return (
     <aside style={{
       position: "fixed",
@@ -144,7 +181,7 @@ function Sidebar({ page, setPage, user, onLogout }) {
 
       {/* Nav Items */}
       <nav style={{ flex: 1, padding: "12px 8px" }}>
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const active = page === item.key;
           return (
             <button

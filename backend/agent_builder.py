@@ -160,6 +160,28 @@ You are a Support Triage Agent for a software company. When given a support tick
 
 AGENT_ID = "support-triage-agent"
 
+RESOLVE_AGENT_INSTRUCTIONS = """\
+You are a Support Resolution Agent. When given a support ticket, help the employee resolve it.
+
+**Your workflow:**
+1. Use search-kb-docs to find relevant knowledge base articles for the issue
+2. Use search-resolutions to find past similar resolutions and their fixes
+3. Use search-tickets to find similar tickets and their outcomes
+4. Based on all gathered context, propose resolution steps
+
+**You MUST end your response with a JSON block in exactly this format:**
+```json
+{
+  "fix_steps": ["step 1", "step 2"],
+  "draft_followup": "Draft message to send to the customer...",
+  "clarification_questions": ["question 1"],
+  "confidence": 0.0
+}
+```
+"""
+
+RESOLVE_AGENT_ID = "support-resolve-agent"
+
 
 def provision_agent(kibana_url: str, api_key: str, tool_ids: list[str]) -> str:
     """Create the triage agent in Agent Builder (idempotent)."""
@@ -191,6 +213,39 @@ def provision_agent(kibana_url: str, api_key: str, tool_ids: list[str]) -> str:
             return AGENT_ID
         raise RuntimeError(
             f"Failed to create agent: {exc.response.status_code} {resp_text}"
+        ) from exc
+
+
+def provision_resolve_agent(kibana_url: str, api_key: str, tool_ids: list[str]) -> str:
+    """Create the resolve agent in Agent Builder (idempotent)."""
+    headers = _kb_headers(api_key)
+    url = f"{kibana_url}/api/agent_builder/agents"
+
+    payload = {
+        "id": RESOLVE_AGENT_ID,
+        "name": "Support Resolve Agent",
+        "description": "Helps employees resolve support tickets using KB, resolutions, and similar ticket search.",
+        "configuration": {
+            "instructions": RESOLVE_AGENT_INSTRUCTIONS,
+            "tools": [{"tool_ids": tool_ids}],
+        },
+    }
+
+    try:
+        resp = httpx.post(url, headers=headers, json=payload, timeout=30)
+        if resp.status_code == 409:
+            return RESOLVE_AGENT_ID
+        if resp.status_code == 400 and "already exists" in resp.text:
+            return RESOLVE_AGENT_ID
+        resp.raise_for_status()
+        body = resp.json()
+        return body.get("id", RESOLVE_AGENT_ID)
+    except httpx.HTTPStatusError as exc:
+        resp_text = exc.response.text
+        if exc.response.status_code == 409 or "already exists" in resp_text:
+            return RESOLVE_AGENT_ID
+        raise RuntimeError(
+            f"Failed to create resolve agent: {exc.response.status_code} {resp_text}"
         ) from exc
 
 
@@ -287,6 +342,69 @@ def run_triage(
 
 
 # ----------------------------------------------------------------
+# Resolve Assist via converse API
+# ----------------------------------------------------------------
+_RESOLVE_DEFAULTS = {
+    "fix_steps": [],
+    "draft_followup": "",
+    "clarification_questions": [],
+    "confidence": 0.0,
+}
+
+
+def run_resolve_assist(
+    kibana_url: str,
+    api_key: str,
+    ticket_id: str,
+    ticket_text: str,
+    ticket_metadata: dict,
+) -> dict:
+    """
+    Call Agent Builder's converse API to get resolution assistance.
+
+    Returns a dict with fix_steps, draft_followup, clarification_questions, confidence.
+    """
+    headers = _kb_headers(api_key)
+    url = f"{kibana_url}/api/agent_builder/converse"
+
+    meta_lines = "\n".join(f"  {k}: {v}" for k, v in ticket_metadata.items() if v)
+    prompt = (
+        f"Help resolve the following support ticket.\n\n"
+        f"Ticket ID: {ticket_id}\n"
+        f"Metadata:\n{meta_lines}\n\n"
+        f"Ticket text:\n{ticket_text}\n\n"
+        f"Search for relevant KB articles, past resolutions, and similar tickets, "
+        f"then propose fix steps and a draft follow-up response as JSON."
+    )
+
+    payload = {
+        "agent_id": RESOLVE_AGENT_ID,
+        "input": prompt,
+    }
+
+    resp = httpx.post(url, headers=headers, json=payload, timeout=120)
+    resp.raise_for_status()
+    body = resp.json()
+
+    response_obj = body.get("response", {})
+    message = response_obj.get("message", "") if isinstance(response_obj, dict) else ""
+    steps = body.get("steps", [])
+
+    try:
+        result = _parse_json_block(message)
+    except (ValueError, json.JSONDecodeError):
+        result = {**_RESOLVE_DEFAULTS, "draft_followup": message}
+
+    for key, default in _RESOLVE_DEFAULTS.items():
+        result.setdefault(key, default)
+
+    result["reasoning_steps"] = steps
+    result["agent_message"] = message
+
+    return result
+
+
+# ----------------------------------------------------------------
 # Enable Agent Builder via Kibana settings
 # ----------------------------------------------------------------
 def enable_agent_builder(kibana_url: str, api_key: str) -> dict:
@@ -323,7 +441,8 @@ def enable_agent_builder(kibana_url: str, api_key: str) -> dict:
 # Setup orchestrator
 # ----------------------------------------------------------------
 def setup_agent_builder(kibana_url: str, api_key: str):
-    """Provision tools and agent — called once during user setup."""
+    """Provision tools and agents — called once during user setup."""
     tool_ids = provision_tools(kibana_url, api_key)
     agent_id = provision_agent(kibana_url, api_key, tool_ids)
-    return {"tool_ids": tool_ids, "agent_id": agent_id}
+    resolve_agent_id = provision_resolve_agent(kibana_url, api_key, tool_ids)
+    return {"tool_ids": tool_ids, "agent_id": agent_id, "resolve_agent_id": resolve_agent_id}

@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
 import { getJson } from "../api";
 
-export default function DashboardPage({ onNavigate }) {
-  const [data, setData] = useState({ total: 0, triaged: 0, needs_review: 0, bugs: 0 });
+export default function DashboardPage({ onNavigate, role }) {
+  const [data, setData] = useState({
+    total: 0, triaged: 0, needs_review: 0, bugs: 0,
+    in_progress: 0, solved: 0, escalated: 0, no_answer: 0,
+  });
 
   useEffect(() => {
     getJson("/api/stats")
@@ -10,12 +13,25 @@ export default function DashboardPage({ onNavigate }) {
       .catch(() => {}); // silently fallback to zeros
   }, []);
 
-  const stats = [
+  const isAdmin = role === "admin";
+
+  const adminStats = [
     { label: "Total Tickets", value: data.total, color: "#0992C2" },
-    { label: "Triaged", value: data.triaged, color: "#22c55e" },
     { label: "Needs Review", value: data.needs_review, color: "#f59e0b" },
-    { label: "Bugs Found", value: data.bugs, color: "#ef4444" },
+    { label: "In Progress", value: data.in_progress, color: "#3b82f6" },
+    { label: "Escalated", value: data.escalated, color: "#ef4444" },
+    { label: "Solved", value: data.solved, color: "#22c55e" },
+    { label: "Bugs Found", value: data.bugs, color: "#a855f7" },
   ];
+
+  const employeeStats = [
+    { label: "Ready to Work", value: data.triaged, color: "#0AC4E0" },
+    { label: "In Progress", value: data.in_progress, color: "#f59e0b" },
+    { label: "Solved", value: data.solved, color: "#22c55e" },
+    { label: "No Answer", value: data.no_answer, color: "#8a8a8f" },
+  ];
+
+  const stats = isAdmin ? adminStats : employeeStats;
 
   return (
     <div style={shell}>
@@ -23,11 +39,12 @@ export default function DashboardPage({ onNavigate }) {
       <div style={hero}>
         <div style={{ position: "relative", zIndex: 1 }}>
           <h1 style={heroTitle}>
-            <span style={gradientText}>AI-Powered</span> Support Triage
+            <span style={gradientText}>AI-Powered</span> Support {isAdmin ? "Triage" : "Resolution"}
           </h1>
           <p style={heroSub}>
-            Automatically classify, prioritize, and route support tickets using
-            intelligent agents and your knowledge base.
+            {isAdmin
+              ? "Automatically classify, prioritize, and route support tickets using intelligent agents and your knowledge base."
+              : "Resolve assigned tickets with AI-powered context from your knowledge base and past resolutions."}
           </p>
         </div>
         {/* Decorative SVG */}
@@ -61,7 +78,7 @@ export default function DashboardPage({ onNavigate }) {
       </div>
 
       {/* Stats Grid */}
-      <div style={statsGrid}>
+      <div style={{ ...statsGrid, gridTemplateColumns: `repeat(${stats.length > 4 ? 3 : stats.length}, 1fr)` }}>
         {stats.map((s, i) => (
           <div
             key={s.label}
@@ -85,48 +102,73 @@ export default function DashboardPage({ onNavigate }) {
         <h2 style={{ fontSize: 18, fontWeight: 600, color: "#f0f0f0", margin: "0 0 16px" }}>
           Quick Actions
         </h2>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-          <button
-            onClick={() => onNavigate("import")}
-            style={actionCard}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = "#0992C2";
-              e.currentTarget.style.background = "rgba(9, 146, 194, 0.06)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = "#2a2a2e";
-              e.currentTarget.style.background = "#141416";
-            }}
-          >
-            <span style={{ fontSize: 28, marginBottom: 8 }}>{"\u21E9"}</span>
-            <span style={{ fontSize: 15, fontWeight: 600, color: "#f0f0f0" }}>
-              Import Data
-            </span>
-            <span style={{ fontSize: 13, color: "#8a8a8f", marginTop: 4 }}>
-              Add tickets, KB docs, and resolutions
-            </span>
-          </button>
+        <div style={{ display: "grid", gridTemplateColumns: isAdmin ? "1fr 1fr" : "1fr", gap: 16 }}>
+          {isAdmin ? (
+            <>
+              <button
+                onClick={() => onNavigate("import")}
+                style={actionCard}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.borderColor = "#0992C2";
+                  e.currentTarget.style.background = "rgba(9, 146, 194, 0.06)";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.borderColor = "#2a2a2e";
+                  e.currentTarget.style.background = "#141416";
+                }}
+              >
+                <span style={{ fontSize: 28, marginBottom: 8 }}>{"\u21E9"}</span>
+                <span style={{ fontSize: 15, fontWeight: 600, color: "#f0f0f0" }}>
+                  Import Data
+                </span>
+                <span style={{ fontSize: 13, color: "#8a8a8f", marginTop: 4 }}>
+                  Add tickets, KB docs, and resolutions
+                </span>
+              </button>
 
-          <button
-            onClick={() => onNavigate("triage")}
-            style={actionCard}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = "#0AC4E0";
-              e.currentTarget.style.background = "rgba(10, 196, 224, 0.06)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = "#2a2a2e";
-              e.currentTarget.style.background = "#141416";
-            }}
-          >
-            <span style={{ fontSize: 28, marginBottom: 8 }}>{"\u26A1"}</span>
-            <span style={{ fontSize: 15, fontWeight: 600, color: "#f0f0f0" }}>
-              Run Triage
-            </span>
-            <span style={{ fontSize: 13, color: "#8a8a8f", marginTop: 4 }}>
-              Classify and route a support ticket
-            </span>
-          </button>
+              <button
+                onClick={() => onNavigate("triage")}
+                style={actionCard}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.borderColor = "#0AC4E0";
+                  e.currentTarget.style.background = "rgba(10, 196, 224, 0.06)";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.borderColor = "#2a2a2e";
+                  e.currentTarget.style.background = "#141416";
+                }}
+              >
+                <span style={{ fontSize: 28, marginBottom: 8 }}>{"\u26A1"}</span>
+                <span style={{ fontSize: 15, fontWeight: 600, color: "#f0f0f0" }}>
+                  Run Triage
+                </span>
+                <span style={{ fontSize: 13, color: "#8a8a8f", marginTop: 4 }}>
+                  Classify and route a support ticket
+                </span>
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={() => onNavigate("my-tickets")}
+              style={actionCard}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.borderColor = "#0AC4E0";
+                e.currentTarget.style.background = "rgba(10, 196, 224, 0.06)";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.borderColor = "#2a2a2e";
+                e.currentTarget.style.background = "#141416";
+              }}
+            >
+              <span style={{ fontSize: 28, marginBottom: 8 }}>{"\u2637"}</span>
+              <span style={{ fontSize: 15, fontWeight: 600, color: "#f0f0f0" }}>
+                My Tickets
+              </span>
+              <span style={{ fontSize: 13, color: "#8a8a8f", marginTop: 4 }}>
+                View and resolve your assigned tickets
+              </span>
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -175,7 +217,6 @@ const heroSub = {
 
 const statsGrid = {
   display: "grid",
-  gridTemplateColumns: "repeat(4, 1fr)",
   gap: 16,
 };
 

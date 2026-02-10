@@ -17,3 +17,17 @@ def get_current_user(request: Request) -> dict:
 def get_es_client(request: Request):
     user = get_current_user(request)
     return get_client(user["es_url"], user["es_api_key"])
+
+
+def require_admin(request: Request) -> dict:
+    user = get_current_user(request)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin role required")
+    return user
+
+
+def require_employee(request: Request) -> dict:
+    user = get_current_user(request)
+    if user.get("role") != "employee":
+        raise HTTPException(status_code=403, detail="Employee role required")
+    return user
