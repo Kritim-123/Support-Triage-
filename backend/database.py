@@ -79,6 +79,10 @@ def init_db():
             role       TEXT    NOT NULL DEFAULT 'employee',
             es_url     TEXT    NOT NULL,
             es_api_key TEXT    NOT NULL,
+            slack_bot_token TEXT,
+            slack_channel_id TEXT,
+            slack_user_id TEXT,
+            slack_team_id TEXT,
             created_at TEXT    NOT NULL
         );
         CREATE TABLE IF NOT EXISTS sessions (
@@ -93,29 +97,77 @@ def init_db():
         conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'employee'")
     except sqlite3.OperationalError:
         pass  # column already exists
+    # Migrations for Slack fields
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN slack_bot_token TEXT")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN slack_channel_id TEXT")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN slack_user_id TEXT")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN slack_team_id TEXT")
+    except sqlite3.OperationalError:
+        pass
+    # Migration: add mode column
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN mode TEXT NOT NULL DEFAULT 'web'")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_users_slack_identity
+            ON users(slack_team_id, slack_user_id)
+            WHERE slack_team_id IS NOT NULL AND slack_user_id IS NOT NULL
+            """
+        )
+    except sqlite3.IntegrityError:
+        # Existing duplicate mappings in old data can block index creation.
+        # App can still run; admin should clean duplicates.
+        pass
     conn.commit()
     conn.close()
 
 
-def upsert_user(name: str, email: str, es_url: str, es_api_key: str, role: str = "employee") -> dict:
+def upsert_user(
+    name: str,
+    email: str,
+    es_url: str,
+    es_api_key: str,
+    role: str = "employee",
+    mode: str = "web",
+    slack_bot_token: str | None = None,
+    slack_channel_id: str | None = None,
+    slack_user_id: str | None = None,
+    slack_team_id: str | None = None,
+) -> dict:
     if role not in ("admin", "employee"):
         raise ValueError(f"Invalid role: {role!r}. Must be 'admin' or 'employee'.")
+    if mode not in ("web", "slack"):
+        raise ValueError(f"Invalid mode: {mode!r}. Must be 'web' or 'slack'.")
     conn = _connect()
     now = datetime.now(timezone.utc).isoformat()
     enc_url = _encrypt(es_url)
     enc_key = _encrypt(es_api_key)
+    enc_slack_token = _encrypt(slack_bot_token) if slack_bot_token else None
     cur = conn.execute("SELECT id FROM users WHERE email = ?", (email,))
     row = cur.fetchone()
     if row:
         conn.execute(
-            "UPDATE users SET name=?, role=?, es_url=?, es_api_key=?, created_at=? WHERE email=?",
-            (name, role, enc_url, enc_key, now, email),
+            "UPDATE users SET name=?, role=?, mode=?, es_url=?, es_api_key=?, slack_bot_token=?, slack_channel_id=?, slack_user_id=?, slack_team_id=?, created_at=? WHERE email=?",
+            (name, role, mode, enc_url, enc_key, enc_slack_token, slack_channel_id, slack_user_id, slack_team_id, now, email),
         )
         user_id = row["id"]
     else:
         cur = conn.execute(
-            "INSERT INTO users (name, email, role, es_url, es_api_key, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (name, email, role, enc_url, enc_key, now),
+            "INSERT INTO users (name, email, role, mode, es_url, es_api_key, slack_bot_token, slack_channel_id, slack_user_id, slack_team_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, email, role, mode, enc_url, enc_key, enc_slack_token, slack_channel_id, slack_user_id, slack_team_id, now),
         )
         user_id = cur.lastrowid
     conn.commit()
@@ -129,6 +181,8 @@ def _fetch_user(conn, user_id: int) -> dict:
     row = dict(conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
     row["es_url"] = _decrypt(row["es_url"])
     row["es_api_key"] = _decrypt(row["es_api_key"])
+    if row.get("slack_bot_token"):
+        row["slack_bot_token"] = _decrypt(row["slack_bot_token"])
     return row
 
 
@@ -162,6 +216,46 @@ def get_user_by_session(token: str) -> dict | None:
     user = dict(row)
     user["es_url"] = _decrypt(user["es_url"])
     user["es_api_key"] = _decrypt(user["es_api_key"])
+    if user.get("slack_bot_token"):
+        user["slack_bot_token"] = _decrypt(user["slack_bot_token"])
+    return user
+
+
+def get_user_by_slack_channel(channel_id: str) -> dict | None:
+    conn = _connect()
+    row = conn.execute(
+        "SELECT * FROM users WHERE slack_channel_id = ?",
+        (channel_id,),
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    user = dict(row)
+    user["es_url"] = _decrypt(user["es_url"])
+    user["es_api_key"] = _decrypt(user["es_api_key"])
+    if user.get("slack_bot_token"):
+        user["slack_bot_token"] = _decrypt(user["slack_bot_token"])
+    return user
+
+
+def get_user_by_slack_identity(team_id: str, user_id: str) -> dict | None:
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT * FROM users WHERE slack_team_id = ? AND slack_user_id = ?",
+            (team_id, user_id),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        # Backward compatibility for databases before slack identity migration.
+        row = None
+    conn.close()
+    if not row:
+        return None
+    user = dict(row)
+    user["es_url"] = _decrypt(user["es_url"])
+    user["es_api_key"] = _decrypt(user["es_api_key"])
+    if user.get("slack_bot_token"):
+        user["slack_bot_token"] = _decrypt(user["slack_bot_token"])
     return user
 
 

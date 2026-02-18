@@ -7,8 +7,13 @@ export default function SetupPage({ onLogin }) {
   const [esUrl, setEsUrl] = useState("");
   const [esApiKey, setEsApiKey] = useState("");
   const [role, setRole] = useState("employee");
+  const [mode, setMode] = useState("web"); // "web" or "slack"
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [slackBotToken, setSlackBotToken] = useState("");
+  const [slackChannelId, setSlackChannelId] = useState("");
+  const [slackUserId, setSlackUserId] = useState("");
+  const [slackTeamId, setSlackTeamId] = useState("");
 
   const [abStatus, setAbStatus] = useState(null);
   const [enabling, setEnabling] = useState(false);
@@ -24,8 +29,13 @@ export default function SetupPage({ onLogin }) {
         name,
         email,
         role,
+        mode,
         es_url: esUrl,
         es_api_key: esApiKey,
+        slack_bot_token: mode === "slack" ? (slackBotToken.trim() || null) : null,
+        slack_channel_id: mode === "slack" ? (slackChannelId.trim() || null) : null,
+        slack_user_id: mode === "slack" ? (slackUserId.trim() || null) : null,
+        slack_team_id: mode === "slack" ? (slackTeamId.trim() || null) : null,
       });
       setToken(res.token);
 
@@ -139,10 +149,34 @@ export default function SetupPage({ onLogin }) {
           Get Started
         </h2>
         <p style={{ margin: "0 0 28px", color: "#8a8a8f", fontSize: 14 }}>
-          Connect your Elasticsearch cluster to begin.
+          Choose your integration mode and connect to begin.
         </p>
 
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {/* Mode selector */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span style={{ fontSize: 13, fontWeight: 500, color: "#8a8a8f" }}>Integration Mode</span>
+            <div style={roleToggleContainer}>
+              {["web", "slack"].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setMode(m)}
+                  style={roleToggleBtn(mode === m)}
+                >
+                  {m === "web" ? "Web Interface" : "Slack Bot"}
+                </button>
+              ))}
+            </div>
+            <p style={{ margin: "4px 0 0", fontSize: 12, color: "#6a6a6f" }}>
+              {mode === "web"
+                ? "Use the web dashboard to manage and triage tickets."
+                : "Connect a Slack bot to triage tickets via /triage command."}
+            </p>
+          </div>
+
+          <div style={sectionDivider} />
+
           <label style={labelStyle}>
             Name
             <input
@@ -182,8 +216,10 @@ export default function SetupPage({ onLogin }) {
             </div>
           </div>
 
+          <div style={sectionDivider} />
+
           <label style={labelStyle}>
-            Elasticsearch URL
+            {mode === "web" ? "Web URL" : "Elasticsearch URL"}
             <input
               style={inputStyle}
               value={esUrl}
@@ -194,7 +230,7 @@ export default function SetupPage({ onLogin }) {
           </label>
 
           <label style={labelStyle}>
-            Elasticsearch API Key
+            {mode === "web" ? "Elastic Agent Key" : "Elasticsearch API Key"}
             <input
               style={inputStyle}
               type="password"
@@ -204,6 +240,64 @@ export default function SetupPage({ onLogin }) {
               placeholder="Base64-encoded API key"
             />
           </label>
+
+          {mode === "slack" && (
+            <>
+              <div style={sectionDivider} />
+
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 600, color: "#f0f0f0", marginBottom: 6 }}>
+                  Slack Configuration
+                </div>
+                <p style={{ margin: "0 0 12px", color: "#8a8a8f", fontSize: 13 }}>
+                  Provide your Slack bot token and Slack identity mapping fields to enable user-scoped <strong>/triage</strong>.
+                </p>
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <label style={labelStyle}>
+                    Slack Bot Token
+                    <input
+                      style={inputStyle}
+                      type="password"
+                      value={slackBotToken}
+                      onChange={(e) => setSlackBotToken(e.target.value)}
+                      required
+                      placeholder="xoxb-***"
+                    />
+                  </label>
+                  <label style={labelStyle}>
+                    Slack Channel ID
+                    <input
+                      style={inputStyle}
+                      value={slackChannelId}
+                      onChange={(e) => setSlackChannelId(e.target.value)}
+                      required
+                      placeholder="C012ABCDEF"
+                    />
+                  </label>
+                  <label style={labelStyle}>
+                    Slack User ID
+                    <input
+                      style={inputStyle}
+                      value={slackUserId}
+                      onChange={(e) => setSlackUserId(e.target.value)}
+                      required
+                      placeholder="U012ABCDEF"
+                    />
+                  </label>
+                  <label style={labelStyle}>
+                    Slack Team ID
+                    <input
+                      style={inputStyle}
+                      value={slackTeamId}
+                      onChange={(e) => setSlackTeamId(e.target.value)}
+                      required
+                      placeholder="T012ABCDEF"
+                    />
+                  </label>
+                </div>
+              </div>
+            </>
+          )}
 
           <details style={helpDetails}>
             <summary style={helpSummary}>Where do I get these?</summary>
@@ -401,6 +495,13 @@ const inputStyle = {
   outline: "none",
   transition: "border-color 0.2s ease, box-shadow 0.2s ease",
   fontFamily: "'Inter', system-ui, sans-serif",
+};
+
+const sectionDivider = {
+  height: 1,
+  background: "#2a2a2e",
+  margin: "8px 0 4px",
+  borderRadius: 999,
 };
 
 const helpDetails = {

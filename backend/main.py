@@ -1,9 +1,14 @@
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from typing import List, Literal
 import uuid
 from datetime import datetime, timezone
 from pydantic import BaseModel
+import os
+import hmac
+import hashlib
+from urllib.parse import parse_qs
 from elastic_client import get_client, ensure_indices
 from schemas import TicketIn, KBDocIn, ResolutionIn, TicketCreate, AssignRequest, OutcomeRequest
 from ingest import bulk_upsert
@@ -18,7 +23,15 @@ from agent import (
     resolve_assist,
 )
 from agent_builder import derive_kibana_url, setup_agent_builder, enable_agent_builder, run_triage as ab_run_triage, run_resolve_assist as ab_run_resolve
-from database import init_db, upsert_user, create_session, get_user_by_session, delete_session
+from database import (
+    init_db,
+    upsert_user,
+    create_session,
+    get_user_by_session,
+    delete_session,
+    get_user_by_slack_channel,
+    get_user_by_slack_identity,
+)
 from auth import get_current_user, get_es_client, require_admin, require_employee
 
 app = FastAPI(title="Support Triage Data API")
@@ -45,12 +58,23 @@ class SetupRequest(BaseModel):
     name: str
     email: str
     role: Literal["admin", "employee"] = "employee"
+    mode: Literal["web", "slack"] = "web"
     es_url: str
     es_api_key: str
+    slack_bot_token: str | None = None
+    slack_channel_id: str | None = None
+    slack_user_id: str | None = None
+    slack_team_id: str | None = None
 
 
 @app.post("/api/auth/setup")
 def auth_setup(req: SetupRequest):
+    if req.mode == "slack":
+        if not req.slack_bot_token:
+            raise HTTPException(status_code=400, detail="slack_bot_token is required in slack mode")
+        if not req.slack_user_id or not req.slack_team_id:
+            raise HTTPException(status_code=400, detail="slack_user_id and slack_team_id are required in slack mode")
+
     # Validate ES credentials by testing the connection
     try:
         client = get_client(req.es_url, req.es_api_key)
@@ -75,12 +99,23 @@ def auth_setup(req: SetupRequest):
         agent_builder_error = str(e)
 
     # Upsert user and create session
-    user = upsert_user(req.name, req.email, req.es_url, req.es_api_key, role=req.role)
+    user = upsert_user(
+        req.name,
+        req.email,
+        req.es_url,
+        req.es_api_key,
+        role=req.role,
+        mode=req.mode,
+        slack_bot_token=req.slack_bot_token if req.mode == "slack" else None,
+        slack_channel_id=req.slack_channel_id if req.mode == "slack" else None,
+        slack_user_id=req.slack_user_id if req.mode == "slack" else None,
+        slack_team_id=req.slack_team_id if req.mode == "slack" else None,
+    )
     token = create_session(user["id"])
 
     result = {
         "token": token,
-        "user": {"id": user["id"], "name": user["name"], "email": user["email"], "role": user["role"]},
+        "user": {"id": user["id"], "name": user["name"], "email": user["email"], "role": user["role"], "mode": user.get("mode", "web")},
         "agent_builder": {"ok": agent_builder_ok},
     }
     if agent_builder_error:
@@ -91,7 +126,7 @@ def auth_setup(req: SetupRequest):
 @app.get("/api/auth/me")
 def auth_me(request: Request):
     user = get_current_user(request)
-    return {"user": {"id": user["id"], "name": user["name"], "email": user["email"], "role": user["role"]}}
+    return {"user": {"id": user["id"], "name": user["name"], "email": user["email"], "role": user["role"], "mode": user.get("mode", "web")}}
 
 
 @app.post("/api/auth/logout")
@@ -100,6 +135,169 @@ def auth_logout(request: Request):
     if auth.startswith("Bearer "):
         delete_session(auth[7:])
     return {"ok": True}
+
+
+# ------------------------------------------------------------
+# Slack integration (slash command)
+# ------------------------------------------------------------
+def _verify_slack_signature(signing_secret: str, body: bytes, timestamp: str, signature: str) -> bool:
+    base = f"v0:{timestamp}:{body.decode()}".encode()
+    digest = hmac.new(signing_secret.encode(), base, hashlib.sha256).hexdigest()
+    expected = f"v0={digest}"
+    return hmac.compare_digest(expected, signature)
+
+
+def _parse_slack_ticket(text: str) -> tuple[str, str]:
+    """
+    Parse slash command text into (subject, description).
+    Accepts "subject | description" or single text.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return ("Slack ticket", "")
+    if " | " in raw:
+        subject, desc = raw.split(" | ", 1)
+        return (subject.strip() or "Slack ticket", desc.strip())
+    # First line as subject, full text as description
+    first_line = raw.splitlines()[0].strip()
+    return (first_line or "Slack ticket", raw)
+
+
+async def _post_slack_message(token: str, channel: str, text: str):
+    import httpx
+    url = "https://slack.com/api/chat.postMessage"
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    payload = {"channel": channel, "text": text}
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.post(url, headers=headers, json=payload)
+        if resp.status_code >= 400 or not resp.json().get("ok"):
+            raise RuntimeError(f"Slack post failed: {resp.text}")
+
+
+async def _handle_slack_triage(
+    channel_id: str,
+    user_text: str,
+    slack_user: str | None,
+    slack_user_id: str,
+    slack_team_id: str,
+):
+    user = get_user_by_slack_identity(slack_team_id, slack_user_id)
+    if not user:
+        raise RuntimeError("No account is connected to this Slack user. Please complete Slack setup.")
+    if not user.get("slack_bot_token"):
+        raise RuntimeError("Slack bot token not configured for this account.")
+    if user.get("slack_channel_id") and user["slack_channel_id"] != channel_id:
+        raise RuntimeError("This Slack channel is not authorized for your connected account.")
+
+    es_url = user["es_url"]
+    es_api_key = user["es_api_key"]
+    client = get_client(es_url, es_api_key)
+
+    subject, description = _parse_slack_ticket(user_text)
+    if not description:
+        raise RuntimeError("Please provide a ticket description. Example: /triage Login broken | Users see 502 on checkout")
+
+    ticket_id = f"T-{uuid.uuid4().hex[:8].upper()}"
+    text = f"{subject}\n\n{description}".strip()
+    doc = {
+        "ticket_id": ticket_id,
+        "subject": subject,
+        "description": description,
+        "customer": None,
+        "tags": [],
+        "text": text,
+        "status": "new",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_by": slack_user,
+        "channel": "slack",
+    }
+    client.index(index="tickets", id=ticket_id, document=doc, refresh="wait_for")
+
+    # Run triage (Agent Builder primary, fallback local)
+    try:
+        kibana_url = derive_kibana_url(es_url)
+        triage_result = ab_run_triage(kibana_url, es_api_key, ticket_id, text, {})
+    except Exception:
+        triage_result = triage_ticket(ticket_id, force=True, es_url=es_url, es_api_key=es_api_key)["update"]
+
+    reasoning_steps = triage_result.pop("reasoning_steps", [])
+    agent_message = triage_result.pop("agent_message", "")
+
+    review_required = triage_result.get("review_required", False)
+    status = "needs_review" if review_required else "triaged"
+    triage_result["status"] = status
+
+    update_ticket(client, ticket_id, triage_result)
+
+    summary_lines = [
+        f"*Triage complete* for `{ticket_id}`",
+        f"Category: `{triage_result.get('category','unknown')}`",
+        f"Priority: `{triage_result.get('priority','P2')}`",
+        f"Team: `{triage_result.get('assigned_team','support')}`",
+        f"Confidence: `{triage_result.get('confidence','—')}`",
+        f"Status: `{status}`",
+    ]
+    if triage_result.get("duplicate_of"):
+        summary_lines.append(f"Duplicate of: `{triage_result['duplicate_of']}`")
+    if triage_result.get("missing_fields"):
+        summary_lines.append(f"Missing fields: {', '.join(triage_result['missing_fields'])}")
+    if triage_result.get("suggested_reply"):
+        summary_lines.append("\n*Suggested reply:*")
+        summary_lines.append(triage_result["suggested_reply"][:1200])
+    if agent_message:
+        summary_lines.append("\n*Agent note:*")
+        summary_lines.append(agent_message[:1200])
+    if reasoning_steps:
+        summary_lines.append("\n*Reasoning steps:*")
+        summary_lines.append("\n".join(f"- {s}" for s in reasoning_steps)[:1200])
+
+    await _post_slack_message(user["slack_bot_token"], channel_id, "\n".join(summary_lines))
+
+
+@app.post("/api/slack/command")
+async def slack_command(request: Request, background: BackgroundTasks):
+    body = await request.body()
+    timestamp = request.headers.get("X-Slack-Request-Timestamp", "")
+    signature = request.headers.get("X-Slack-Signature", "")
+    signing_secret = os.getenv("SLACK_SIGNING_SECRET")
+    if not signing_secret:
+        raise HTTPException(status_code=500, detail="SLACK_SIGNING_SECRET not set")
+    if not timestamp or not signature:
+        raise HTTPException(status_code=401, detail="Missing Slack signature headers")
+    if not _verify_slack_signature(signing_secret, body, timestamp, signature):
+        raise HTTPException(status_code=401, detail="Invalid Slack signature")
+
+    payload = {k: v[0] for k, v in parse_qs(body.decode()).items()}
+    channel_id = payload.get("channel_id")
+    slack_user_id = payload.get("user_id")
+    slack_team_id = payload.get("team_id")
+    text = payload.get("text", "")
+    user_name = payload.get("user_name")
+    if not channel_id:
+        raise HTTPException(status_code=400, detail="Missing channel_id")
+    if not slack_user_id or not slack_team_id:
+        raise HTTPException(status_code=400, detail="Missing user_id or team_id")
+
+    async def _bg():
+        try:
+            await _handle_slack_triage(
+                channel_id=channel_id,
+                user_text=text,
+                slack_user=user_name,
+                slack_user_id=slack_user_id,
+                slack_team_id=slack_team_id,
+            )
+        except Exception as e:
+            # Best effort: attempt to notify channel if we can
+            user = get_user_by_slack_identity(slack_team_id, slack_user_id) or get_user_by_slack_channel(channel_id)
+            if user and user.get("slack_bot_token"):
+                try:
+                    await _post_slack_message(user["slack_bot_token"], channel_id, f"Triage failed: {e}")
+                except Exception:
+                    pass
+
+    background.add_task(_bg)
+    return PlainTextResponse("Triage started. I will post results here shortly.")
 
 
 # ------------------------------------------------------------
