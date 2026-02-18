@@ -181,12 +181,13 @@ This project demonstrates:
 - Native workflow embedding (web UI + Slack)
 - Action execution (assignment/escalation/outcome updates)
 
-Potential measurable metrics to include in your final submission/demo:
-- Triage cycle time reduction
-- % tickets auto-triaged without human intervention
-- Duplicate detection rate
-- Resolution turnaround time improvement
+## Stats
+
+Track these from Elasticsearch and visualize them in a progress graph/dashboard feature:
+- Duplicate rate: percentage of tickets flagged with `duplicate_of`
+- Resolution turnaround time: median time from `in_progress` to `solved`
+- % auto-triaged without human intervention: `triaged / total` (excluding `needs_review`)
 
 ## License
 
-Add an OSI-approved license file (for hackathon repo submission requirements).
+This repository is licensed under the MIT License. See `LICENSE`.
