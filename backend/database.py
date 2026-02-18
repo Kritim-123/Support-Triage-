@@ -80,6 +80,7 @@ def init_db():
             es_url     TEXT    NOT NULL,
             es_api_key TEXT    NOT NULL,
             slack_bot_token TEXT,
+            slack_signing_secret TEXT,
             slack_channel_id TEXT,
             slack_user_id TEXT,
             slack_team_id TEXT,
@@ -100,6 +101,10 @@ def init_db():
     # Migrations for Slack fields
     try:
         conn.execute("ALTER TABLE users ADD COLUMN slack_bot_token TEXT")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN slack_signing_secret TEXT")
     except sqlite3.OperationalError:
         pass
     try:
@@ -143,6 +148,7 @@ def upsert_user(
     role: str = "employee",
     mode: str = "web",
     slack_bot_token: str | None = None,
+    slack_signing_secret: str | None = None,
     slack_channel_id: str | None = None,
     slack_user_id: str | None = None,
     slack_team_id: str | None = None,
@@ -156,18 +162,19 @@ def upsert_user(
     enc_url = _encrypt(es_url)
     enc_key = _encrypt(es_api_key)
     enc_slack_token = _encrypt(slack_bot_token) if slack_bot_token else None
+    enc_signing_secret = _encrypt(slack_signing_secret) if slack_signing_secret else None
     cur = conn.execute("SELECT id FROM users WHERE email = ?", (email,))
     row = cur.fetchone()
     if row:
         conn.execute(
-            "UPDATE users SET name=?, role=?, mode=?, es_url=?, es_api_key=?, slack_bot_token=?, slack_channel_id=?, slack_user_id=?, slack_team_id=?, created_at=? WHERE email=?",
-            (name, role, mode, enc_url, enc_key, enc_slack_token, slack_channel_id, slack_user_id, slack_team_id, now, email),
+            "UPDATE users SET name=?, role=?, mode=?, es_url=?, es_api_key=?, slack_bot_token=?, slack_signing_secret=?, slack_channel_id=?, slack_user_id=?, slack_team_id=?, created_at=? WHERE email=?",
+            (name, role, mode, enc_url, enc_key, enc_slack_token, enc_signing_secret, slack_channel_id, slack_user_id, slack_team_id, now, email),
         )
         user_id = row["id"]
     else:
         cur = conn.execute(
-            "INSERT INTO users (name, email, role, mode, es_url, es_api_key, slack_bot_token, slack_channel_id, slack_user_id, slack_team_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (name, email, role, mode, enc_url, enc_key, enc_slack_token, slack_channel_id, slack_user_id, slack_team_id, now),
+            "INSERT INTO users (name, email, role, mode, es_url, es_api_key, slack_bot_token, slack_signing_secret, slack_channel_id, slack_user_id, slack_team_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, email, role, mode, enc_url, enc_key, enc_slack_token, enc_signing_secret, slack_channel_id, slack_user_id, slack_team_id, now),
         )
         user_id = cur.lastrowid
     conn.commit()
@@ -183,6 +190,8 @@ def _fetch_user(conn, user_id: int) -> dict:
     row["es_api_key"] = _decrypt(row["es_api_key"])
     if row.get("slack_bot_token"):
         row["slack_bot_token"] = _decrypt(row["slack_bot_token"])
+    if row.get("slack_signing_secret"):
+        row["slack_signing_secret"] = _decrypt(row["slack_signing_secret"])
     return row
 
 
@@ -218,7 +227,26 @@ def get_user_by_session(token: str) -> dict | None:
     user["es_api_key"] = _decrypt(user["es_api_key"])
     if user.get("slack_bot_token"):
         user["slack_bot_token"] = _decrypt(user["slack_bot_token"])
+    if user.get("slack_signing_secret"):
+        user["slack_signing_secret"] = _decrypt(user["slack_signing_secret"])
     return user
+
+
+def get_slack_enabled_users() -> list[dict]:
+    conn = _connect()
+    rows = conn.execute(
+        "SELECT * FROM users WHERE mode = 'slack' AND slack_bot_token IS NOT NULL AND slack_signing_secret IS NOT NULL"
+    ).fetchall()
+    conn.close()
+    users = []
+    for row in rows:
+        user = dict(row)
+        user["es_url"] = _decrypt(user["es_url"])
+        user["es_api_key"] = _decrypt(user["es_api_key"])
+        user["slack_bot_token"] = _decrypt(user["slack_bot_token"])
+        user["slack_signing_secret"] = _decrypt(user["slack_signing_secret"])
+        users.append(user)
+    return users
 
 
 def get_user_by_slack_channel(channel_id: str) -> dict | None:

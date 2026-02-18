@@ -11,9 +11,7 @@ export default function SetupPage({ onLogin }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [slackBotToken, setSlackBotToken] = useState("");
-  const [slackChannelId, setSlackChannelId] = useState("");
-  const [slackUserId, setSlackUserId] = useState("");
-  const [slackTeamId, setSlackTeamId] = useState("");
+  const [slackSigningSecret, setSlackSigningSecret] = useState("");
 
   const [abStatus, setAbStatus] = useState(null);
   const [enabling, setEnabling] = useState(false);
@@ -33,9 +31,7 @@ export default function SetupPage({ onLogin }) {
         es_url: esUrl,
         es_api_key: esApiKey,
         slack_bot_token: mode === "slack" ? (slackBotToken.trim() || null) : null,
-        slack_channel_id: mode === "slack" ? (slackChannelId.trim() || null) : null,
-        slack_user_id: mode === "slack" ? (slackUserId.trim() || null) : null,
-        slack_team_id: mode === "slack" ? (slackTeamId.trim() || null) : null,
+        slack_signing_secret: mode === "slack" ? (slackSigningSecret.trim() || null) : null,
       });
       setToken(res.token);
 
@@ -250,7 +246,7 @@ export default function SetupPage({ onLogin }) {
                   Slack Configuration
                 </div>
                 <p style={{ margin: "0 0 12px", color: "#8a8a8f", fontSize: 13 }}>
-                  Provide your Slack bot token and Slack identity mapping fields to enable user-scoped <strong>/triage</strong>.
+                  Provide your Slack bot token and signing secret to enable <strong>/triage</strong>.
                 </p>
                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                   <label style={labelStyle}>
@@ -265,33 +261,14 @@ export default function SetupPage({ onLogin }) {
                     />
                   </label>
                   <label style={labelStyle}>
-                    Slack Channel ID
+                    Slack Signing Secret
                     <input
                       style={inputStyle}
-                      value={slackChannelId}
-                      onChange={(e) => setSlackChannelId(e.target.value)}
+                      type="password"
+                      value={slackSigningSecret}
+                      onChange={(e) => setSlackSigningSecret(e.target.value)}
                       required
-                      placeholder="C012ABCDEF"
-                    />
-                  </label>
-                  <label style={labelStyle}>
-                    Slack User ID
-                    <input
-                      style={inputStyle}
-                      value={slackUserId}
-                      onChange={(e) => setSlackUserId(e.target.value)}
-                      required
-                      placeholder="U012ABCDEF"
-                    />
-                  </label>
-                  <label style={labelStyle}>
-                    Slack Team ID
-                    <input
-                      style={inputStyle}
-                      value={slackTeamId}
-                      onChange={(e) => setSlackTeamId(e.target.value)}
-                      required
-                      placeholder="T012ABCDEF"
+                      placeholder="from Slack app > Basic Information"
                     />
                   </label>
                 </div>

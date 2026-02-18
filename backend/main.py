@@ -5,7 +5,6 @@ from typing import List, Literal
 import uuid
 from datetime import datetime, timezone
 from pydantic import BaseModel
-import os
 import hmac
 import hashlib
 from urllib.parse import parse_qs
@@ -29,8 +28,7 @@ from database import (
     create_session,
     get_user_by_session,
     delete_session,
-    get_user_by_slack_channel,
-    get_user_by_slack_identity,
+    get_slack_enabled_users,
 )
 from auth import get_current_user, get_es_client, require_admin, require_employee
 
@@ -62,9 +60,7 @@ class SetupRequest(BaseModel):
     es_url: str
     es_api_key: str
     slack_bot_token: str | None = None
-    slack_channel_id: str | None = None
-    slack_user_id: str | None = None
-    slack_team_id: str | None = None
+    slack_signing_secret: str | None = None
 
 
 @app.post("/api/auth/setup")
@@ -72,8 +68,8 @@ def auth_setup(req: SetupRequest):
     if req.mode == "slack":
         if not req.slack_bot_token:
             raise HTTPException(status_code=400, detail="slack_bot_token is required in slack mode")
-        if not req.slack_user_id or not req.slack_team_id:
-            raise HTTPException(status_code=400, detail="slack_user_id and slack_team_id are required in slack mode")
+        if not req.slack_signing_secret:
+            raise HTTPException(status_code=400, detail="slack_signing_secret is required in slack mode")
 
     # Validate ES credentials by testing the connection
     try:
@@ -107,9 +103,7 @@ def auth_setup(req: SetupRequest):
         role=req.role,
         mode=req.mode,
         slack_bot_token=req.slack_bot_token if req.mode == "slack" else None,
-        slack_channel_id=req.slack_channel_id if req.mode == "slack" else None,
-        slack_user_id=req.slack_user_id if req.mode == "slack" else None,
-        slack_team_id=req.slack_team_id if req.mode == "slack" else None,
+        slack_signing_secret=req.slack_signing_secret if req.mode == "slack" else None,
     )
     token = create_session(user["id"])
 
@@ -174,20 +168,17 @@ async def _post_slack_message(token: str, channel: str, text: str):
             raise RuntimeError(f"Slack post failed: {resp.text}")
 
 
-async def _handle_slack_triage(
-    channel_id: str,
-    user_text: str,
-    slack_user: str | None,
-    slack_user_id: str,
-    slack_team_id: str,
-):
-    user = get_user_by_slack_identity(slack_team_id, slack_user_id)
-    if not user:
-        raise RuntimeError("No account is connected to this Slack user. Please complete Slack setup.")
+def _find_slack_user_by_signature(body: bytes, timestamp: str, signature: str) -> dict | None:
+    for user in get_slack_enabled_users():
+        secret = user.get("slack_signing_secret")
+        if secret and _verify_slack_signature(secret, body, timestamp, signature):
+            return user
+    return None
+
+
+async def _handle_slack_triage(user: dict, channel_id: str, user_text: str, slack_user: str | None):
     if not user.get("slack_bot_token"):
         raise RuntimeError("Slack bot token not configured for this account.")
-    if user.get("slack_channel_id") and user["slack_channel_id"] != channel_id:
-        raise RuntimeError("This Slack channel is not authorized for your connected account.")
 
     es_url = user["es_url"]
     es_api_key = user["es_api_key"]
@@ -259,37 +250,24 @@ async def slack_command(request: Request, background: BackgroundTasks):
     body = await request.body()
     timestamp = request.headers.get("X-Slack-Request-Timestamp", "")
     signature = request.headers.get("X-Slack-Signature", "")
-    signing_secret = os.getenv("SLACK_SIGNING_SECRET")
-    if not signing_secret:
-        raise HTTPException(status_code=500, detail="SLACK_SIGNING_SECRET not set")
     if not timestamp or not signature:
         raise HTTPException(status_code=401, detail="Missing Slack signature headers")
-    if not _verify_slack_signature(signing_secret, body, timestamp, signature):
+    user = _find_slack_user_by_signature(body, timestamp, signature)
+    if not user:
         raise HTTPException(status_code=401, detail="Invalid Slack signature")
 
     payload = {k: v[0] for k, v in parse_qs(body.decode()).items()}
     channel_id = payload.get("channel_id")
-    slack_user_id = payload.get("user_id")
-    slack_team_id = payload.get("team_id")
     text = payload.get("text", "")
     user_name = payload.get("user_name")
     if not channel_id:
         raise HTTPException(status_code=400, detail="Missing channel_id")
-    if not slack_user_id or not slack_team_id:
-        raise HTTPException(status_code=400, detail="Missing user_id or team_id")
 
     async def _bg():
         try:
-            await _handle_slack_triage(
-                channel_id=channel_id,
-                user_text=text,
-                slack_user=user_name,
-                slack_user_id=slack_user_id,
-                slack_team_id=slack_team_id,
-            )
+            await _handle_slack_triage(user, channel_id, text, user_name)
         except Exception as e:
             # Best effort: attempt to notify channel if we can
-            user = get_user_by_slack_identity(slack_team_id, slack_user_id) or get_user_by_slack_channel(channel_id)
             if user and user.get("slack_bot_token"):
                 try:
                     await _post_slack_message(user["slack_bot_token"], channel_id, f"Triage failed: {e}")
