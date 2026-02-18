@@ -3,7 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from typing import List, Literal
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from statistics import median
 from pydantic import BaseModel
 import hmac
 import hashlib
@@ -567,6 +568,120 @@ def get_stats(request: Request):
         "solved": solved,
         "escalated": escalated,
         "no_answer": no_answer,
+    }
+
+
+def _parse_iso_datetime(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+@app.get("/api/stats/metrics")
+def get_stats_metrics(request: Request):
+    """Return product-style metrics for dashboard graphs."""
+    client = get_es_client(request)
+
+    try:
+        resp = client.search(
+            index="tickets",
+            size=5000,
+            _source=[
+                "created_at",
+                "resolved_at",
+                "status",
+                "duplicate_of",
+                "review_required",
+            ],
+            query={"match_all": {}},
+        )
+        tickets = [hit.get("_source", {}) for hit in resp.get("hits", {}).get("hits", [])]
+    except Exception:
+        tickets = []
+
+    total = len(tickets)
+    processed = [t for t in tickets if t.get("status") and t.get("status") != "new"]
+    total_processed = len(processed)
+    actionable_statuses = ("triaged", "in_progress", "solved", "escalated", "no_answer")
+
+    duplicate_count = sum(1 for t in processed if t.get("duplicate_of"))
+    duplicate_rate = (duplicate_count / total_processed * 100.0) if total_processed else 0.0
+
+    auto_denominator = sum(1 for t in tickets if t.get("status") in actionable_statuses)
+    auto_numerator = sum(
+        1
+        for t in tickets
+        if t.get("review_required") is False
+        and t.get("status") in actionable_statuses
+    )
+    auto_triaged_rate = (auto_numerator / auto_denominator * 100.0) if auto_denominator else 0.0
+
+    resolution_durations_hours = []
+    for t in tickets:
+        if t.get("status") not in ("solved", "escalated", "no_answer"):
+            continue
+        created_at = _parse_iso_datetime(t.get("created_at"))
+        resolved_at = _parse_iso_datetime(t.get("resolved_at"))
+        if not created_at or not resolved_at:
+            continue
+        delta_hours = (resolved_at - created_at).total_seconds() / 3600.0
+        if delta_hours >= 0:
+            resolution_durations_hours.append(delta_hours)
+
+    resolution_turnaround_hours = (
+        round(float(median(resolution_durations_hours)), 2)
+        if resolution_durations_hours else None
+    )
+
+    today = datetime.now(timezone.utc).date()
+    trend_days = 7
+    date_keys = [(today - timedelta(days=i)).isoformat() for i in range(trend_days - 1, -1, -1)]
+    trend_map = {
+        day: {"label": day[5:], "processed": 0, "duplicates": 0, "auto_num": 0, "auto_den": 0}
+        for day in date_keys
+    }
+
+    for t in tickets:
+        created = _parse_iso_datetime(t.get("created_at"))
+        if not created:
+            continue
+        day_key = created.date().isoformat()
+        if day_key not in trend_map:
+            continue
+
+        row = trend_map[day_key]
+        if t.get("status") and t.get("status") != "new":
+            row["processed"] += 1
+            if t.get("duplicate_of"):
+                row["duplicates"] += 1
+        if t.get("status") in actionable_statuses:
+            row["auto_den"] += 1
+            if (
+                t.get("review_required") is False
+                and t.get("status") in actionable_statuses
+            ):
+                row["auto_num"] += 1
+
+    trend = []
+    for day in date_keys:
+        row = trend_map[day]
+        trend.append({
+            "label": row["label"],
+            "duplicate_rate": round((row["duplicates"] / row["processed"] * 100.0), 1) if row["processed"] else 0.0,
+            "auto_triaged_rate": round((row["auto_num"] / row["auto_den"] * 100.0), 1) if row["auto_den"] else 0.0,
+        })
+
+    return {
+        "duplicate_rate": round(duplicate_rate, 1),
+        "duplicate_count": duplicate_count,
+        "resolution_turnaround_hours": resolution_turnaround_hours,
+        "auto_triaged_rate": round(auto_triaged_rate, 1),
+        "auto_triaged_count": auto_numerator,
+        "total_tickets": total,
+        "trend": trend,
     }
 
 

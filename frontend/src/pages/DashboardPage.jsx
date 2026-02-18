@@ -6,10 +6,22 @@ export default function DashboardPage({ onNavigate, role }) {
     total: 0, triaged: 0, needs_review: 0, bugs: 0,
     in_progress: 0, solved: 0, escalated: 0, no_answer: 0,
   });
+  const [metrics, setMetrics] = useState({
+    duplicate_rate: 0,
+    duplicate_count: 0,
+    resolution_turnaround_hours: null,
+    auto_triaged_rate: 0,
+    auto_triaged_count: 0,
+    total_tickets: 0,
+    trend: [],
+  });
 
   useEffect(() => {
     getJson("/api/stats")
       .then(setData)
+      .catch(() => {}); // silently fallback to zeros
+    getJson("/api/stats/metrics")
+      .then(setMetrics)
       .catch(() => {}); // silently fallback to zeros
   }, []);
 
@@ -97,6 +109,37 @@ export default function DashboardPage({ onNavigate, role }) {
         ))}
       </div>
 
+      {/* Stats Section */}
+      <div style={{ marginTop: 28 }}>
+        <h2 style={{ fontSize: 18, fontWeight: 600, color: "#f0f0f0", margin: "0 0 12px" }}>
+          Stats
+        </h2>
+        <div style={metricGrid}>
+          <MetricCard
+            title="Duplicate Rate"
+            value={`${metrics.duplicate_rate.toFixed(1)}%`}
+            sub={`${metrics.duplicate_count} duplicates`}
+            progress={Math.max(0, 100 - metrics.duplicate_rate)}
+            color="#f59e0b"
+          />
+          <MetricCard
+            title="Resolution Turnaround"
+            value={metrics.resolution_turnaround_hours == null ? "—" : `${metrics.resolution_turnaround_hours}h`}
+            sub="Median time to outcome"
+            progress={metrics.resolution_turnaround_hours == null ? 0 : Math.max(0, 100 - Math.min(100, (metrics.resolution_turnaround_hours / 48) * 100))}
+            color="#22c55e"
+          />
+          <MetricCard
+            title="Auto-Triaged"
+            value={`${metrics.auto_triaged_rate.toFixed(1)}%`}
+            sub={`${metrics.auto_triaged_count} tickets`}
+            progress={metrics.auto_triaged_rate}
+            color="#0AC4E0"
+          />
+        </div>
+        <TrendGraph trend={metrics.trend || []} />
+      </div>
+
       {/* Quick Actions */}
       <div style={{ marginTop: 32 }}>
         <h2 style={{ fontSize: 18, fontWeight: 600, color: "#f0f0f0", margin: "0 0 16px" }}>
@@ -175,6 +218,50 @@ export default function DashboardPage({ onNavigate, role }) {
   );
 }
 
+function MetricCard({ title, value, sub, progress, color }) {
+  const p = Math.max(0, Math.min(100, progress || 0));
+  return (
+    <div style={metricCard}>
+      <div style={{ fontSize: 13, color: "#8a8a8f" }}>{title}</div>
+      <div style={{ fontSize: 28, fontWeight: 700, color, marginTop: 6 }}>{value}</div>
+      <div style={{ fontSize: 12, color: "#8a8a8f", marginTop: 4 }}>{sub}</div>
+      <div style={barTrack}>
+        <div style={{ ...barFill, width: `${p}%`, background: `linear-gradient(90deg, ${color}, #0f172a)` }} />
+      </div>
+    </div>
+  );
+}
+
+function TrendGraph({ trend }) {
+  const maxVal = Math.max(1, ...trend.map((d) => Math.max(d.auto_triaged_rate || 0, d.duplicate_rate || 0)));
+  return (
+    <div style={trendCard}>
+      <div style={{ fontSize: 14, fontWeight: 600, color: "#f0f0f0", marginBottom: 10 }}>
+        7-Day Trend
+      </div>
+      {trend.length === 0 ? (
+        <div style={{ color: "#8a8a8f", fontSize: 12 }}>No trend data yet.</div>
+      ) : (
+        <div style={trendGrid}>
+          {trend.map((d) => (
+            <div key={d.label} style={trendCol}>
+              <div style={trendBarWrap}>
+                <div style={{ ...trendBarDup, height: `${((d.duplicate_rate || 0) / maxVal) * 100}%` }} />
+                <div style={{ ...trendBarAuto, height: `${((d.auto_triaged_rate || 0) / maxVal) * 100}%` }} />
+              </div>
+              <div style={trendLabel}>{d.label}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 14, marginTop: 10, fontSize: 12, color: "#8a8a8f" }}>
+        <span><span style={{ ...legendDot, background: "#f59e0b" }} />Duplicate %</span>
+        <span><span style={{ ...legendDot, background: "#0AC4E0" }} />Auto-triaged %</span>
+      </div>
+    </div>
+  );
+}
+
 const shell = {
   maxWidth: 960,
   margin: "0 auto",
@@ -240,4 +327,93 @@ const actionCard = {
   transition: "all 0.2s ease",
   textAlign: "left",
   fontFamily: "'Inter', system-ui, sans-serif",
+};
+
+const metricGrid = {
+  display: "grid",
+  gap: 12,
+  gridTemplateColumns: "repeat(3, 1fr)",
+};
+
+const metricCard = {
+  background: "#141416",
+  border: "1px solid #2a2a2e",
+  borderRadius: 12,
+  padding: "16px 18px",
+};
+
+const barTrack = {
+  marginTop: 10,
+  height: 8,
+  borderRadius: 999,
+  background: "#202024",
+  overflow: "hidden",
+};
+
+const barFill = {
+  height: "100%",
+  borderRadius: 999,
+  transition: "width 0.35s ease",
+};
+
+const trendCard = {
+  marginTop: 12,
+  background: "#141416",
+  border: "1px solid #2a2a2e",
+  borderRadius: 12,
+  padding: "14px 16px",
+};
+
+const trendGrid = {
+  display: "grid",
+  gridTemplateColumns: "repeat(7, 1fr)",
+  gap: 8,
+  alignItems: "end",
+  height: 130,
+};
+
+const trendCol = {
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  justifyContent: "end",
+  gap: 6,
+};
+
+const trendBarWrap = {
+  width: "100%",
+  display: "flex",
+  alignItems: "end",
+  justifyContent: "center",
+  gap: 3,
+  height: 100,
+};
+
+const trendBarDup = {
+  width: 9,
+  minHeight: 2,
+  borderRadius: 4,
+  background: "#f59e0b",
+  opacity: 0.85,
+};
+
+const trendBarAuto = {
+  width: 9,
+  minHeight: 2,
+  borderRadius: 4,
+  background: "#0AC4E0",
+  opacity: 0.9,
+};
+
+const trendLabel = {
+  fontSize: 11,
+  color: "#8a8a8f",
+};
+
+const legendDot = {
+  display: "inline-block",
+  width: 8,
+  height: 8,
+  borderRadius: "50%",
+  marginRight: 6,
 };
