@@ -23,6 +23,7 @@ from agent import (
     resolve_assist,
 )
 from agent_builder import derive_kibana_url, setup_agent_builder, enable_agent_builder, run_triage as ab_run_triage, run_resolve_assist as ab_run_resolve
+from mcp_config import build_elastic_mcp_client_config, build_elastic_mcp_url, build_agent_builder_submission_manifest
 from database import (
     init_db,
     upsert_user,
@@ -299,6 +300,33 @@ def ab_enable(request: Request):
             status_code=502,
             detail=f"Could not enable Agent Builder: {e}",
         )
+
+
+@app.get("/api/agent-builder/mcp-config")
+def ab_mcp_config(request: Request, space_name: str | None = None):
+    """Return judge-friendly Elastic MCP connection details without exposing secrets."""
+    user = get_current_user(request)
+    try:
+        return {
+            "partner_track": "Elastic",
+            "mcp_url": build_elastic_mcp_url(user["es_url"], space_name),
+            "client_config": build_elastic_mcp_client_config(user["es_url"], space_name),
+            "secret_env": {
+                "ELASTIC_API_KEY": "Use the same Elastic API key entered during setup."
+            },
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/hackathon/manifest")
+def hackathon_manifest(request: Request):
+    """Summarize the submission track, MCP integration, and demo mission."""
+    user = get_current_user(request)
+    try:
+        return build_agent_builder_submission_manifest(user["es_url"])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 # ------------------------------------------------------------

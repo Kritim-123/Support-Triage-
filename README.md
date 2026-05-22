@@ -1,10 +1,13 @@
 # Support Triage + Auto Resolution Agent
 
-Multi-step AI support operations app built for the Elasticsearch Agent Builder Hackathon.
+Multi-step AI support operations app adapted for the "Building Agents for Real-World Challenges" hackathon.
+
+Selected track: **Elastic**.
 
 This project automates ticket intake, triage, review, assignment, and resolution support using:
 - Elasticsearch as the retrieval + analytics layer
-- Elastic Agent Builder for tool-using agents
+- Elastic Agent Builder tools exposed through the Elastic MCP server
+- Google Cloud Agent Builder / Gemini as the hackathon agent brain
 - FastAPI backend for workflow orchestration
 - React frontend for role-based operations
 - Slack slash command integration for in-channel triage
@@ -55,7 +58,8 @@ This app reduces that overhead by combining retrieval + reasoning + workflow act
 - Backend: FastAPI, Elasticsearch Python client, httpx, SQLite
 - Frontend: React + Vite
 - Data: Elasticsearch indices with semantic search fields
-- Agent Layer: Elastic Agent Builder (tools + agent orchestration)
+- Agent Layer: Google Cloud Agent Builder / Gemini connected to Elastic Agent Builder MCP
+- Partner MCP: Elastic Agent Builder MCP endpoint at `{KIBANA_URL}/api/agent_builder/mcp`
 
 ## Project Structure
 
@@ -67,6 +71,7 @@ backend/
   elastic_client.py  # ES client + index definitions + semantic search helpers
   database.py        # Encrypted local user/session store
   ingest.py          # Bulk upsert logic
+  mcp_config.py      # Elastic MCP URL/config + hackathon manifest helpers
 
 frontend/
   src/pages/
@@ -170,7 +175,35 @@ Then in app signup (Slack mode), provide:
 - `POST /api/tickets/{ticket_id}/assign`
 - `POST /api/tickets/{ticket_id}/resolve-assist`
 - `POST /api/tickets/{ticket_id}/outcome`
+- `GET /api/agent-builder/mcp-config`
+- `GET /api/hackathon/manifest`
 - `POST /api/slack/command`
+
+## Hackathon Track Implementation
+
+This submission uses the **Elastic** partner bucket.
+
+The partner MCP integration is Elastic Agent Builder MCP:
+
+```text
+{KIBANA_URL}/api/agent_builder/mcp
+```
+
+Authenticated users can retrieve the generated MCP config from:
+
+```bash
+curl -H "Authorization: Bearer $APP_TOKEN" \
+  http://localhost:8000/api/agent-builder/mcp-config
+```
+
+Judges can inspect the submission manifest at:
+
+```bash
+curl -H "Authorization: Bearer $APP_TOKEN" \
+  http://localhost:8000/api/hackathon/manifest
+```
+
+Google Cloud Agent Builder / Gemini should attach that Elastic MCP server and use the instructions in [GOOGLE_AGENT_BUILDER.md](./GOOGLE_AGENT_BUILDER.md).
 
 ## Notes for Hackathon Submission
 

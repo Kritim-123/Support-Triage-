@@ -7,6 +7,13 @@ INDEX_MAP = {
     "resolutions": ("resolutions", "resolution_id"),
 }
 
+
+def _normalize_item(kind: str, item: Dict[str, Any]) -> Dict[str, Any]:
+    item = dict(item)
+    if kind == "kb_docs" and item.get("text") and not item.get("content"):
+        item["content"] = item["text"]
+    return item
+
 def bulk_upsert(client: Elasticsearch, kind: str, items: Iterable[Dict[str, Any]]) -> Tuple[int, list]:
     """
     Upsert items into the appropriate index using bulk API.
@@ -20,6 +27,7 @@ def bulk_upsert(client: Elasticsearch, kind: str, items: Iterable[Dict[str, Any]
     errors = []
 
     for i, item in enumerate(items):
+        item = _normalize_item(kind, item)
         doc_id = item.get(id_field)
         if not doc_id:
             errors.append({"row": i, "error": f"Missing id field '{id_field}'"})
